@@ -9,7 +9,6 @@ import { addIncomingMessage } from "../store/slices/messagingSlice";
 import { fetchConnectionsList } from "../store/slices/connectionsSlice";
 import { fetchStoredCredentials, fetchCredentialOffers } from "../store/slices/holderSlice";
 import { fetchVerifications } from "../store/slices/verifierSlice";
-import { getManualAuthToken } from "./api/client";
 
 class SSIWebSocketClient {
   constructor() {
@@ -46,15 +45,10 @@ class SSIWebSocketClient {
     }
 
     const wsUrl = this.getWebSocketUrl();
-    const token = getManualAuthToken() || localStorage.getItem("ssi_auth_token") || localStorage.getItem("ssi_api_key");
-
     try {
-      // Pass token as subprotocol if available so backend sec-websocket-protocol parser can authenticate
-      if (token) {
-        this.ws = new WebSocket(wsUrl, [token]);
-      } else {
-        this.ws = new WebSocket(wsUrl);
-      }
+      // Same-origin socket: the browser sends the HttpOnly session cookie with the handshake,
+      // so no key is put in the URL or the Sec-WebSocket-Protocol header.
+      this.ws = new WebSocket(wsUrl);
 
       this.ws.onopen = () => {
         this.isConnected = true;
@@ -107,8 +101,17 @@ class SSIWebSocketClient {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
+    if (this.refreshTimer) {
+      clearTimeout(this.refreshTimer);
+      this.refreshTimer = null;
+    }
+    this.pendingKinds = new Set();
     this.reconnectAttempts = 0;
+    this.user = null;
     if (this.ws) {
+      // A deliberate close must not trigger the reconnect in onclose
+      this.ws.onclose = null;
+      this.ws.onerror = null;
       try {
         this.ws.close(1000, "Normal closure by user");
       } catch {
@@ -117,6 +120,7 @@ class SSIWebSocketClient {
       this.ws = null;
     }
     this.isConnected = false;
+    this.emit("status", { connected: false });
   }
 
   handleIncomingEvent(payload) {

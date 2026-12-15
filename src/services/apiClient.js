@@ -6,7 +6,7 @@
  * 
  * Configured via .env:
  * VITE_USE_MOCK=false
- * VITE_API_BASE_URL=http://10.210.13.22:5000/api/v1
+ * VITE_API_BASE_URL=/api/v1
  */
 import {
   apiClient,
@@ -2499,17 +2499,6 @@ export const verifierService = {
     }
   },
 
-  getConnections: async () => {
-    try {
-      const res = await connectionsApi.listConnections();
-      const list = extractList(res);
-      return { success: true, data: list };
-    } catch (err) {
-      console.warn("getConnections error:", err);
-      return { success: true, data: [] };
-    }
-  },
-
   getDID: async () => {
     try {
       const u = JSON.parse(localStorage.getItem("user") || "{}");
@@ -2960,12 +2949,8 @@ export const adminService = {
         if (r.username) regByUsername.set(String(r.username).toLowerCase(), r);
       });
 
-      let localCache = {};
-      try {
-        if (typeof window !== "undefined" && window.localStorage) {
-          localCache = JSON.parse(window.localStorage.getItem("ssi_registered_agents_cache") || "{}");
-        }
-      } catch {}
+      // Registrants' details come from the backend only; they are no longer cached in this browser.
+      const localCache = {};
 
       const normalized = rawUsers.map((u) => {
         const uid = u.userId || u.id || u._id;
@@ -3146,24 +3131,6 @@ export const adminService = {
     return res;
   },
 
-  saveUser: async (userData) => {
-    const cleanUsername = (userData.username || "").trim();
-    const cleanEmail = userData.email?.trim() || (cleanUsername.includes("@") ? cleanUsername : `${cleanUsername}@cdac.in`);
-    const payload = {
-      username: cleanUsername,
-      email: cleanEmail,
-      password: userData.password || "Password123!@#",
-      role: userData.role || "issuer",
-      verificationMethod: "email",
-      first_name: userData.first_name || userData.contact_name?.split(" ")[0] || "User",
-      last_name: userData.last_name || userData.contact_name?.split(" ").slice(1).join(" ") || "Admin",
-      organizationName: userData.organization || "CDAC Participant Enclave",
-      organizationType: "educational_institution",
-    };
-    const res = await authApi.register(payload);
-    return res;
-  },
-
   updateUserStatus: async (id, status, extraRecord) => {
     const regSt = String(extraRecord?.registrationStatus || "").toUpperCase();
     const isAlreadyApproved =
@@ -3314,18 +3281,8 @@ export const adminService = {
           return "";
         };
 
-        let cachedData = {};
-        try {
-          if (typeof window !== "undefined" && window.localStorage) {
-            const cache = JSON.parse(window.localStorage.getItem("ssi_registered_agents_cache") || "{}");
-            cachedData =
-              cache[cleanUsername.toLowerCase()] ||
-              (item.email && cache[item.email.toLowerCase()]) ||
-              (item.userId && cache[item.userId]) ||
-              (item.id && cache[item.id]) ||
-              {};
-          }
-        } catch {}
+        // Registrants' details come from the backend only; they are no longer cached in this browser.
+        const cachedData = {};
 
         const resolvedPhone =
           extractPhone(item) ||

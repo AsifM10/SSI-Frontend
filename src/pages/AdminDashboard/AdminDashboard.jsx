@@ -52,9 +52,14 @@ import DashboardLayout from "../../layouts/DashboardLayout/DashboardLayout";
 import StatCard from "../../components/cards/StatCard/StatCard";
 import EmailOtpModal from "../../components/modals/EmailOtpModal/EmailOtpModal";
 import { adminService } from "../../services/apiClient";
+import { adminApi } from "../../services/api/index.js";
+import { describeApiError } from "../../utils/apiErrors";
 import { SystemHealthPanel, SystemHealthSummary } from "../../components/SystemHealth/SystemHealth";
 import "./AdminDashboard.css";
 import { pageTitle, PORTAL_NAMES, ROLE_LABELS, roleLabel } from "../../copy/terms";
+
+// Ledger explorer link, set per environment (VITE_LEDGER_EXPLORER_URL in .env)
+const LEDGER_EXPLORER_URL = import.meta.env.VITE_LEDGER_EXPLORER_URL || undefined;
 
 // Display names for activity-log categories; the stored values stay as they are
 const AUDIT_CATEGORY_LABELS = {
@@ -183,17 +188,8 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
       (record.contact_email && u.email && u.email.toLowerCase() === record.contact_email.toLowerCase())
     );
 
-    let localCache = {};
-    try {
-      if (typeof window !== "undefined" && window.localStorage) {
-        localCache = JSON.parse(window.localStorage.getItem("ssi_registered_agents_cache") || "{}");
-      }
-    } catch {}
-    const cached =
-      (record.username && localCache[record.username.toLowerCase()]) ||
-      (record.contact_email && localCache[record.contact_email.toLowerCase()]) ||
-      (targetId && localCache[targetId]) ||
-      {};
+    // Registrants' details come from the backend only; they are no longer cached in this browser.
+    const cached = {};
 
     const extractCleanPhone = (...sources) => {
       for (const src of sources) {
@@ -311,44 +307,14 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
       const targetUser = selectedRequestForReview;
       const targetId = targetUser?.userId || targetUser?.id || targetUser?.reservation_id;
       const uKey = (targetUser?.username || "").toLowerCase();
-      const eKey = (targetUser?.contact_email || targetUser?.email || "").toLowerCase();
 
-      // 1. Permanently remember in localStorage cache
-      try {
-        const cache = JSON.parse(localStorage.getItem("ssi_registered_agents_cache") || "{}");
-        const existing = cache[uKey] || (targetId && cache[targetId]) || {};
-        const updated = {
-          ...existing,
-          phone: cleanNum,
-          contact_phone: cleanNum,
-          phoneNumber: cleanNum,
-        };
-        if (uKey) cache[uKey] = updated;
-        if (eKey) cache[eKey] = updated;
-        if (targetId) cache[targetId] = updated;
-        localStorage.setItem("ssi_registered_agents_cache", JSON.stringify(cache));
-      } catch (err) {
-        console.warn("Error caching phone in localStorage:", err);
+      if (!targetId) {
+        message.error("This request has no account to update");
+        return;
       }
-
-      // 2. Persist to backend if targetId exists
-      if (targetId) {
-        try {
-          await adminService.saveUser?.({
-            ...targetUser,
-            id: targetId,
-            userId: targetId,
-            phone: cleanNum,
-            contact_phone: cleanNum,
-          });
-        } catch {
-          try {
-            await adminApi.updateUserStatus(targetId, { phone: cleanNum, contact_phone: cleanNum });
-          } catch (patchErr) {
-            console.debug("Backend phone patch attempt:", patchErr);
-          }
-        }
-      }
+      // Saved on the account (profileDetails.phone) by the admin user-update endpoint. Only the
+      // phone is sent, so this never touches the account's status, role or approval.
+      await adminApi.updateUserStatus(targetId, { phone: cleanNum });
 
       // 3. Update current review modal state
       setSelectedRequestForReview((prev) => (prev ? { ...prev, phone: cleanNum, contact_phone: cleanNum } : prev));
@@ -365,8 +331,7 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
       message.success(`Contact phone updated to ${cleanNum}`);
       setIsEditingPhone(false);
     } catch (err) {
-      console.error("Failed to save contact phone:", err);
-      message.error("Failed to update contact phone");
+      message.error(describeApiError(err, "The contact phone could not be saved"));
     } finally {
       setIsSavingPhone(false);
     }
@@ -1053,7 +1018,7 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
       key: "ledger",
       width: 160,
       render: () => (
-        <a href="http://10.210.13.22:9000/" target="_blank" rel="noopener noreferrer">
+        <a href={LEDGER_EXPLORER_URL} target="_blank" rel="noopener noreferrer">
           <Tag>C-DAC SSI network</Tag>
         </a>
       ),
@@ -1197,7 +1162,7 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
     >
       <SafetyCertificateOutlined style={{ color: "var(--primary-color)" }} />
       <a
-        href="http://10.210.13.22:9000/"
+        href={LEDGER_EXPLORER_URL}
         target="_blank"
         rel="noopener noreferrer"
         style={{ color: "inherit", textDecoration: "none", display: "inline-flex", alignItems: "center", gap: 6 }}

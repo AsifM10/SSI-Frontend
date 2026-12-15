@@ -1,5 +1,5 @@
 import { createSlice, createAsyncThunk } from "@reduxjs/toolkit";
-import { authApi, setManualAuthToken } from "../../services/api/index.js";
+import { authApi } from "../../services/api/index.js";
 import {
   saveSession,
   clearSession,
@@ -20,14 +20,8 @@ const getInitialUser = () => {
   }
 };
 
-const getInitialToken = () => {
-  try {
-    if (isSessionExpired()) return null;
-    return localStorage.getItem("token") || null;
-  } catch {
-    return null;
-  }
-};
+// The session key lives only in the HttpOnly cookie; it is never readable here.
+const getInitialToken = () => null;
 
 const getInitialActivePortal = () => {
   return localStorage.getItem("active_portal") || null;
@@ -49,14 +43,6 @@ export const loginUser = createAsyncThunk(
 
       if (result.success && (result.data || result.user)) {
         const rawUser = result.data?.user || result.data || result.user;
-        const token =
-          result.token ||
-          result.data?.accessToken ||
-          result.data?.token ||
-          result.data?.apiKey ||
-          result.accessToken ||
-          null;
-        
         const rawDid = rawUser.did || rawUser.publicDid || null;
         const formattedDid = rawDid
           ? (rawDid.startsWith("did:") ? rawDid : `did:sov:${rawDid}`)
@@ -75,21 +61,10 @@ export const loginUser = createAsyncThunk(
           walletId: rawUser.walletId || null,
         };
 
-        if (token) {
-          saveSession(user, token);
-          setManualAuthToken(token);
-        } else {
-          saveSession(user, "");
-        }
-
-        const refreshToken = result.data?.refreshToken || result.refreshToken;
-        if (refreshToken) {
-          localStorage.setItem("refreshToken", refreshToken);
-        }
-
+        saveSession(user);
         localStorage.setItem("active_portal", user.role);
 
-        return { user, token, role: user.role };
+        return { user, token: null, role: user.role };
       }
 
       return rejectWithValue(result.message || "Invalid credentials");
@@ -175,9 +150,6 @@ export const logoutUser = createAsyncThunk("auth/logoutUser", async () => {
     // Ignore network error on logout
   } finally {
     clearSession();
-    localStorage.removeItem("active_portal");
-    localStorage.removeItem("token");
-    localStorage.removeItem("user");
   }
 });
 
@@ -220,7 +192,10 @@ export const fetchCurrentUser = createAsyncThunk(
       }
       return null;
     } catch (err) {
-      return rejectWithValue(err.message || "Failed to fetch profile");
+      return rejectWithValue({
+        status: err?.status || err?.statusCode || null,
+        message: err?.message || "Failed to fetch profile",
+      });
     }
   }
 );
@@ -249,9 +224,6 @@ const authSlice = createSlice({
       state.loading = false;
       state.error = null;
       clearSession();
-      localStorage.removeItem("active_portal");
-      localStorage.removeItem("token");
-      localStorage.removeItem("user");
     },
     clearError(state) {
       state.error = null;
@@ -338,7 +310,19 @@ const authSlice = createSlice({
       // Fetch Current User / Profile
       .addCase(fetchCurrentUser.fulfilled, (state, action) => {
         if (action.payload) {
+          // The server's answer wins over whatever was stored in the browser (role included)
           state.user = { ...state.user, ...action.payload };
+          if (action.payload.role) state.activePortal = action.payload.role;
+        }
+      })
+      .addCase(fetchCurrentUser.rejected, (state, action) => {
+        // The cookie session is gone or invalid: drop the stored profile too
+        const status = action.payload?.status;
+        if (status === 401 || status === 403) {
+          state.user = null;
+          state.token = null;
+          state.activePortal = null;
+          clearSession();
         }
       })
       // Logout

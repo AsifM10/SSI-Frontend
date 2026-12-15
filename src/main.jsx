@@ -53,7 +53,7 @@ if (import.meta.env.DEV) {
     };
     window.setAuthToken = (token) => {
       api.setManualAuthToken(token);
-      console.log("🔑 Auth token set successfully in client & localStorage:", token);
+      console.log("🔑 Manual token set for this tab (kept in memory and sessionStorage).");
     };
     console.log("💡 Tip: Type `await window.testApiRoutes()` in this console to verify all API routes live.");
     console.log("💡 Tip: Type `window.setAuthToken('YOUR_TOKEN')` to manually attach a Swagger token.");

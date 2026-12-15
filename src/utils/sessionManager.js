@@ -1,88 +1,32 @@
-// export const SESSION_TIME = 30 * 60 * 1000; // 30 min
+import { setManualAuthToken, clearLegacyTokens } from "../services/api/client";
 
-// export const saveSession = (loginResponse) => {
-
-//     localStorage.setItem(
-//         "token",
-//         loginResponse.accessToken
-//     );
-
-//     localStorage.setItem(
-//         "user",
-//         JSON.stringify(loginResponse)
-//     );
-
-//     localStorage.setItem(
-//         "loginTime",
-//         Date.now()
-//     );
-// };
-
-// export const clearSession = () => {
-
-//     localStorage.removeItem("token");
-//     localStorage.removeItem("user");
-//     localStorage.removeItem("loginTime");
-// };
-
-// export const isSessionExpired = () => {
-
-//     const loginTime = localStorage.getItem("loginTime");
-
-//     if (!loginTime) return true;
-
-//     const diff = Date.now() - Number(loginTime);
-
-//     return diff > SESSION_TIME;
-// };
-
-
-
-
-
-
-
-//new code with D 
-
+// The session itself is the HttpOnly cookie set by the backend. The browser keeps only the
+// signed-in user's profile (for the UI) and when they signed in (for the client-side timeout).
 export const SESSION_TIME = 30 * 60 * 1000; // 30 minutes
 
-export const saveSession = (user, token) => {
+// Account data older builds cached in localStorage; removed on sign-out so it does not
+// outlive the session on a shared computer.
+const USER_SCOPED_KEYS = ["user", "loginTime", "active_portal", "ssi_registered_agents_cache"];
 
-    localStorage.setItem(
-        "user",
-        JSON.stringify(user)
-    );
-
-    localStorage.setItem(
-        "token",
-        token
-    );
-
-    localStorage.setItem(
-        "loginTime",
-        Date.now().toString()
-    );
-
+export const saveSession = (user) => {
+    localStorage.setItem("user", JSON.stringify(user));
+    localStorage.setItem("loginTime", Date.now().toString());
 };
 
 export const clearSession = () => {
-
-    localStorage.removeItem("user");
-    localStorage.removeItem("token");
-    localStorage.removeItem("loginTime");
-
+    try {
+        USER_SCOPED_KEYS.forEach((k) => localStorage.removeItem(k));
+    } catch {
+        // storage unavailable
+    }
+    clearLegacyTokens();
+    setManualAuthToken(null);
 };
 
 export const isSessionExpired = () => {
-
     const loginTime = localStorage.getItem("loginTime");
-
     if (!loginTime) {
         return true;
     }
-
-    const currentTime = Date.now();
-
-    return (currentTime - Number(loginTime)) > SESSION_TIME;
-
+    return (Date.now() - Number(loginTime)) > SESSION_TIME;
 };

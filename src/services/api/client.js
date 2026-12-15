@@ -1,6 +1,6 @@
 /**
  * Centralized API Client for SSI Frontend (React JavaScript)
- * Supports HttpOnly Cookie Sessions, Bearer Headers, Sliding Refresh Tokens, and Normalized Error Handling
+ * Uses the HttpOnly cookie session; a Bearer header only for a manual onboarding/dev token
  */
 
 import axios from 'axios';
@@ -16,24 +16,48 @@ const getBaseUrl = () => {
 
 export const API_BASE_URL = getBaseUrl();
 
-// Active manual token store (used for Headless Agent Tokens, CLI scripts, or onboarding)
-let manualToken = null;
-let onSessionExpiredCallback = null;
+// Manual token (registration onboarding token, or one set by hand in the dev console).
+// Browser sessions use the HttpOnly 'apiKey' cookie only: a session key is never kept in
+// script-readable storage. The manual token lives in memory and, so a page reload during
+// registration does not lose it, in this tab's sessionStorage (cleared when the tab closes).
+const MANUAL_TOKEN_KEY = 'ssi_manual_token';
+// Keys older builds wrote to localStorage: session keys, and a cache of registrants' personal
+// details. Removed on every load so neither lingers on a shared computer.
+const LEGACY_TOKEN_KEYS = [
+  'token', 'accessToken', 'refreshToken', 'ssi_auth_token', 'ssi_api_key', 'ssi_registered_agents_cache',
+];
 
-export const setManualAuthToken = (token) => {
-  manualToken = token;
-  if (token) {
-    localStorage.setItem('token', token);
-    localStorage.setItem('accessToken', token);
-  } else {
-    localStorage.removeItem('token');
-    localStorage.removeItem('accessToken');
+const readSessionToken = () => {
+  try {
+    return sessionStorage.getItem(MANUAL_TOKEN_KEY);
+  } catch {
+    return null;
   }
 };
 
-export const getManualAuthToken = () => {
-  return manualToken || localStorage.getItem('token') || localStorage.getItem('accessToken') || null;
+export const clearLegacyTokens = () => {
+  try {
+    LEGACY_TOKEN_KEYS.forEach((k) => localStorage.removeItem(k));
+  } catch {
+    // storage unavailable
+  }
 };
+clearLegacyTokens();
+
+let manualToken = readSessionToken();
+let onSessionExpiredCallback = null;
+
+export const setManualAuthToken = (token) => {
+  manualToken = token || null;
+  try {
+    if (manualToken) sessionStorage.setItem(MANUAL_TOKEN_KEY, manualToken);
+    else sessionStorage.removeItem(MANUAL_TOKEN_KEY);
+  } catch {
+    // storage unavailable: the in-memory value still works for this page
+  }
+};
+
+export const getManualAuthToken = () => manualToken;
 
 export const setSessionExpiredHandler = (callback) => {
   onSessionExpiredCallback = callback;
@@ -50,24 +74,17 @@ export const apiClient = axios.create({
   },
 });
 
-// Request Interceptor: Attach Bearer token and X-API-KEY if present
+// Request Interceptor: attach the manual (onboarding/dev) token if one is set
 apiClient.interceptors.request.use(
   (config) => {
     if (!config.url || config.url === '/' || config.url === '') {
       console.warn("Prevented blank API call to root baseURL:", config);
       return Promise.reject(new Error("Empty API endpoint path is not allowed."));
     }
-    let token = manualToken || localStorage.getItem('token') || localStorage.getItem('accessToken');
-    if (token && typeof token === 'string' && (token.startsWith('token-') || token.startsWith('mock-'))) {
-      token = null;
-    }
-    if (token) {
-      if (!config.headers.Authorization) {
-        config.headers.Authorization = `Bearer ${token}`;
-      }
-      if (!config.headers['X-API-KEY'] && !config.headers['x-api-key']) {
-        config.headers['X-API-KEY'] = token;
-      }
+    // Only a manual token is sent as a header; normal sessions ride on the HttpOnly cookie.
+    const token = manualToken;
+    if (token && !config.headers.Authorization) {
+      config.headers.Authorization = `Bearer ${token}`;
     }
     if (!config.headers['X-Requested-With']) {
       config.headers['X-Requested-With'] = 'XMLHttpRequest';
@@ -77,26 +94,14 @@ apiClient.interceptors.request.use(
   (error) => Promise.reject(error)
 );
 
-// Response Interceptor: Capture auth tokens, sliding session renewals, and handle 401 Session Expirations
+// Response Interceptor: add camelCase aliases and handle 401 session expiry
 apiClient.interceptors.response.use(
   (response) => {
     // The API sends snake_case names; let camelCase readers find them too (see caseAliases.js)
     if (response.data && typeof response.data === 'object') addCamelAliases(response.data);
 
-    // 1. Capture extracted auth token from proxy or sliding refresh
-    const incomingToken =
-      response.headers?.['x-auth-token'] ||
-      response.headers?.['x-new-access-token'] ||
-      response.data?.data?.accessToken ||
-      response.data?.data?.token ||
-      response.data?.data?.apiKey ||
-      response.data?.accessToken ||
-      response.data?.token ||
-      response.data?.apiKey;
-
-    if (incomingToken && typeof incomingToken === 'string' && !incomingToken.startsWith('mock-')) {
-      setManualAuthToken(incomingToken);
-    }
+    // Tokens in responses are never adopted as the session credential: an API key a user creates
+    // or rotates must not replace the browser's cookie session.
     return response;
   },
   (error) => {

@@ -824,36 +824,7 @@ const LoginPage = ({ role: propRole, initialMode = "login" }) => {
       const registeredEmail = regForm.email.trim();
       const newUserId = res?.data?.userId || res?.data?.id || res?.userId || "";
 
-      // Cache registration details in localStorage so Admin Review has access to all submitted contact info
-      if (cleanPhone || cleanFirstName || regForm.organizationName) {
-        try {
-          const cache = JSON.parse(localStorage.getItem("ssi_registered_agents_cache") || "{}");
-          const agentData = {
-            phone: cleanPhone || "",
-            contact_phone: cleanPhone || "",
-            phoneNumber: cleanPhone || "",
-            first_name: cleanFirstName || "",
-            last_name: cleanLastName || "",
-            fullName: cleanFullName || "",
-            organizationName: regForm.organizationName?.trim() || "",
-            organizationType: regForm.organizationType || "",
-            CredentialIssuerDomain: regForm.CredentialIssuerDomain || "",
-            regionState: regForm.regionState?.trim() || "",
-            regionCity: regForm.regionCity?.trim() || "",
-            email: registeredEmail,
-            username: regForm.username.trim(),
-            role: activeRole,
-          };
-          cache[regForm.username.trim().toLowerCase()] = agentData;
-          cache[registeredEmail.toLowerCase()] = agentData;
-          if (newUserId) {
-            cache[newUserId] = agentData;
-          }
-          localStorage.setItem("ssi_registered_agents_cache", JSON.stringify(cache));
-        } catch (e) {
-          console.warn("Could not cache agent registration in localStorage:", e);
-        }
-      }
+      // Registration details are not cached in this browser: the admin reads them from the backend.
 
       setRegSuccess(
         res?.message ||

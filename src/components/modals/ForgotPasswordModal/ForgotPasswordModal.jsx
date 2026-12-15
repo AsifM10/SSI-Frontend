@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import {
   CloseOutlined,
   MailOutlined,
@@ -30,8 +30,6 @@ const ForgotPasswordModal = ({ open, onClose }) => {
 
   const navigate = useNavigate();
 
-  if (!open) return null;
-
   const resetState = () => {
     setStep(STEP_EMAIL);
     setEmail("");
@@ -58,7 +56,11 @@ const ForgotPasswordModal = ({ open, onClose }) => {
       window.addEventListener("keydown", handleKeyDown);
     }
     return () => window.removeEventListener("keydown", handleKeyDown);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
+
+  // Hooks above run on every render; only then can a closed modal render nothing
+  if (!open) return null;
 
   const handleSendOtp = async () => {
     if (!email.trim()) {

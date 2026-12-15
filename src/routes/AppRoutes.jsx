@@ -3,6 +3,7 @@ import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import PageLoading from "../components/motion/PageLoading";
 import RoleGuard from "./RoleGuard";
 import PublicOnly from "./PublicOnly";
+import { PORTAL_ROLES as ALL_ROLES } from "../utils/roles";
 import Home from "../pages/Home/Home";
 import RoleSelection from "../pages/RoleSelection/RoleSelection";
 import LoginPage from "../pages/LoginPage/LoginPage";
@@ -16,8 +17,6 @@ const ProfilePage = lazy(() => import("../pages/Profile/ProfilePage"));
 const NotificationsPage = lazy(() => import("../pages/Notifications/NotificationsPage"));
 const MessagesPage = lazy(() => import("../pages/Messages/MessagesPage"));
 const DirectoryPage = lazy(() => import("../pages/Directory/DirectoryPage"));
-
-const ALL_ROLES = ["issuer", "holder", "verifier", "admin"];
 
 export default function AppRoutes() {
   return (

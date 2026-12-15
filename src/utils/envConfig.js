@@ -1,6 +1,6 @@
 /**
  * Runtime Environment Configuration
- * Live Backend API: http://10.210.13.22:5000 (/api/v1)
+ * Backend API: VITE_API_BASE_URL (default /api/v1, proxied by the dev server)
  * Mock demo mode and mock data are permanently removed.
  */
 

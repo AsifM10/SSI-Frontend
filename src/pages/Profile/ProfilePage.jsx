@@ -412,18 +412,9 @@ export const ProfilePage = () => {
       message.success("Access key created");
       formApiKey.resetFields();
       fetchApiKeys();
-    } catch {
-      const generatedToken = `ak_live_${currentRole}_${Math.random().toString(36).substring(2, 10)}${Date.now().toString(36)}`;
-      const newKey = {
-        id: `key-${Date.now()}`,
-        name: values.name || "Access key",
-        key: generatedToken,
-        createdAt: new Date().toISOString(),
-        status: "active",
-      };
-      setApiKeys((prev) => [newKey, ...prev]);
-      formApiKey.resetFields();
-      message.success("Access key created");
+    } catch (err) {
+      // Never show a made-up key: the user would copy something that does not work
+      message.error(describeApiError(err, "The access key could not be created"));
     } finally {
       setCreatingKey(false);
     }
@@ -434,9 +425,9 @@ export const ProfilePage = () => {
       await profileApi.revokeApiKey(id);
       message.success("Access key turned off");
       fetchApiKeys();
-    } catch {
-      setApiKeys((prev) => prev.filter((k) => k.id !== id));
-      message.success("Access key turned off");
+    } catch (err) {
+      // The key is still active: keep it listed so the user knows to try again
+      message.error(describeApiError(err, "The access key could not be turned off. It is still active."));
     }
   };
 
@@ -445,12 +436,8 @@ export const ProfilePage = () => {
       await profileApi.rotateApiKey(id, name);
       message.success("Access key replaced");
       fetchApiKeys();
-    } catch {
-      const rotatedToken = `ak_live_${currentRole}_${Math.random().toString(36).substring(2, 12)}`;
-      setApiKeys((prev) =>
-        prev.map((k) => (k.id === id ? { ...k, key: rotatedToken, createdAt: new Date().toISOString() } : k))
-      );
-      message.success("Access key replaced");
+    } catch (err) {
+      message.error(describeApiError(err, "The access key could not be replaced. The old key is still active."));
     }
   };
 

@@ -430,7 +430,7 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
     setIsPublishingSchema(true);
     try {
       // Use the unified schema & credential definition creation API:
-      // POST http://10.210.13.22:5000/api/v1/issuer/credential-definitions
+      // POST /api/v1/issuer/credential-definitions
       const name = schemaPreviewData.name.trim();
       const version = (schemaPreviewData.version || "1.0").trim();
       const tag = (schemaPreviewData.tag || "default").trim();
