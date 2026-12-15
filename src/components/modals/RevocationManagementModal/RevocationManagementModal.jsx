@@ -91,7 +91,7 @@ export const RevocationManagementModal = ({ open, visible, onClose, credDefs = [
       render: (id, record) => (
         <div>
           <span style={{ fontWeight: 600 }}>{id || record.revoc_reg_id || "Active Registry"}</span>
-          <div style={{ fontSize: 11, color: "#64748b" }}>
+          <div style={{ fontSize: 11, color: "var(--text-muted)" }}>
             CredDef: {String(record.credDefId || record.cred_def_id || "").slice(0, 24)}...
           </div>
         </div>

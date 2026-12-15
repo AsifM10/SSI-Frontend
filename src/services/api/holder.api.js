@@ -23,6 +23,12 @@ export const holderApi = {
     return this.getStoredCredentials();
   },
 
+  // Every credential issued to this holder and where it went (phone or server wallet)
+  async getCredentialLocations() {
+    const res = await apiClient.get(ENDPOINTS.HOLDER.CREDENTIAL_LOCATIONS);
+    return res.data;
+  },
+
   async getCredential(credentialId) {
     const res = await apiClient.get(ENDPOINTS.HOLDER.CREDENTIAL_ITEM(credentialId));
     return res.data;

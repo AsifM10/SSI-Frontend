@@ -1,29 +1,35 @@
+import { lazy, Suspense } from "react";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
+import PageLoading from "../components/motion/PageLoading";
 import RoleGuard from "./RoleGuard";
+import PublicOnly from "./PublicOnly";
 import Home from "../pages/Home/Home";
 import RoleSelection from "../pages/RoleSelection/RoleSelection";
 import LoginPage from "../pages/LoginPage/LoginPage";
 import CheckStatus from "../pages/CheckStatus/CheckStatus";
-import IssuerDashboard from "../pages/IssuerDashboard/IssuerDashboard";
-import HolderDashboard from "../pages/HolderDashboard/HolderDashboard";
-import VerifierDashboard from "../pages/VerifierDashboard/VerifierDashboard";
-import AdminDashboard from "../pages/AdminDashboard/AdminDashboard";
-import ProfilePage from "../pages/Profile/ProfilePage";
-import NotificationsPage from "../pages/Notifications/NotificationsPage";
-import MessagesPage from "../pages/Messages/MessagesPage";
-import DirectoryPage from "../pages/Directory/DirectoryPage";
+const IssuerDashboard = lazy(() => import("../pages/IssuerDashboard/IssuerDashboard"));
+const HolderDashboard = lazy(() => import("../pages/HolderDashboard/HolderDashboard"));
+const VerifierDashboard = lazy(() => import("../pages/VerifierDashboard/VerifierDashboard"));
+const VerifierPlugins = lazy(() => import("../pages/VerifierPlugins/VerifierPlugins"));
+const AdminDashboard = lazy(() => import("../pages/AdminDashboard/AdminDashboard"));
+const ProfilePage = lazy(() => import("../pages/Profile/ProfilePage"));
+const NotificationsPage = lazy(() => import("../pages/Notifications/NotificationsPage"));
+const MessagesPage = lazy(() => import("../pages/Messages/MessagesPage"));
+const DirectoryPage = lazy(() => import("../pages/Directory/DirectoryPage"));
 
 const ALL_ROLES = ["issuer", "holder", "verifier", "admin"];
 
 export default function AppRoutes() {
   return (
     <BrowserRouter>
+      {/* Signed-in pages load on demand, so the first page appears sooner */}
+      <Suspense fallback={<PageLoading />}>
       <Routes>
         {/* ========================= */}
         {/* Public Routes             */}
         {/* ========================= */}
-        <Route path="/" element={<Home />} />
-        <Route path="/role-selection" element={<RoleSelection />} />
+        <Route path="/" element={<PublicOnly><Home /></PublicOnly>} />
+        <Route path="/role-selection" element={<PublicOnly><RoleSelection /></PublicOnly>} />
         <Route path="/check-status" element={<CheckStatus />} />
 
         {/* Public Login Routes (Role specific & unified) */}
@@ -72,7 +78,7 @@ export default function AppRoutes() {
         <Route
           path="/directory"
           element={
-            <RoleGuard allowedRoles={["holder", "verifier"]}>
+            <RoleGuard allowedRoles={["holder"]}>
               <DirectoryPage />
             </RoleGuard>
           }
@@ -209,6 +215,14 @@ export default function AppRoutes() {
             </RoleGuard>
           }
         />
+        <Route
+          path="/verifier-plugins"
+          element={
+            <RoleGuard allowedRoles={["verifier"]}>
+              <VerifierPlugins />
+            </RoleGuard>
+          }
+        />
 
         {/* ========================= */}
         {/* Admin Role Routes         */}
@@ -257,6 +271,7 @@ export default function AppRoutes() {
         {/* Fallback */}
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
+      </Suspense>
     </BrowserRouter>
   );
 }

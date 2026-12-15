@@ -2,85 +2,70 @@
   height: 100vh;
   height: 100dvh;
   overflow: hidden;
-  background: #F8FAFC;
-  background-image: 
-    radial-gradient(at 0% 0%, rgba(219, 234, 254, 0.45) 0px, transparent 50%),
-    radial-gradient(at 100% 0%, rgba(224, 242, 254, 0.45) 0px, transparent 50%),
-    radial-gradient(at 50% 100%, rgba(241, 245, 249, 0.6) 0px, transparent 50%);
-  transition: background 0.3s ease;
+  background: var(--bg);
   position: relative;
-}
-
-[data-theme="dark"] .dashboard-layout {
-  background: #0B1120;
-  background-image: 
-    radial-gradient(at 0% 0%, rgba(30, 58, 138, 0.18) 0px, transparent 50%),
-    radial-gradient(at 100% 0%, rgba(14, 165, 233, 0.12) 0px, transparent 50%);
 }
 
 .dashboard-layout-content {
-  margin-left: 250px;
+  margin-left: 232px;
   height: 100%;
   display: flex;
   flex-direction: column;
-  transition: margin-left 0.22s cubic-bezier(0.16, 1, 0.3, 1);
-  position: relative;
   min-width: 0;
-  max-width: calc(100% - 250px);
+  max-width: calc(100% - 232px);
+  transition: margin-left 200ms var(--ease), max-width 200ms var(--ease);
 }
 
 .dashboard-layout-content.collapsed {
-  margin-left: 68px;
-  max-width: calc(100% - 68px);
+  margin-left: 64px;
+  max-width: calc(100% - 64px);
 }
 
+/* Collapse handle on the sidebar's edge */
 .sidebar-toggle {
   position: absolute;
-  bottom: 24px;
-  left: 250px;
-  width: 18px;
-  height: 52px;
-  border-radius: 0 8px 8px 0;
-  background: var(--sidebar-bg);
-  border: 1px solid var(--sidebar-border);
-  border-left: none;
-  color: var(--text-muted);
+  bottom: 20px;
+  left: 232px;
+  transform: translateX(-50%);
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  color: var(--ink-3);
   display: flex;
   align-items: center;
   justify-content: center;
+  font-size: 10px;
   cursor: pointer;
   z-index: 101;
-  transition: left 0.22s cubic-bezier(0.16, 1, 0.3, 1), background 0.2s ease, color 0.2s ease;
-  font-size: 11px;
-  padding: 0;
-  box-shadow: 2px 0 8px rgba(0, 0, 0, 0.08);
-}
-
-[data-theme="dark"] .sidebar-toggle {
-  background: var(--surface-2);
-  border-color: var(--border-color);
+  transition: left 200ms var(--ease), color 150ms var(--ease), border-color 150ms var(--ease);
 }
 
 .sidebar-toggle.collapsed {
-  left: 68px;
+  left: 64px;
 }
 
 .sidebar-toggle:hover {
-  background: var(--primary-color);
-  color: #FFFFFF;
+  color: var(--ink);
+  border-color: var(--ink-4);
 }
 
-/* Stacking context: topbar-wrapper strictly above page-content */
+.sidebar-toggle:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
+}
+
 .topbar-wrapper {
   flex-shrink: 0;
-  padding: 16px 24px 0;
   position: relative;
   z-index: 1000;
 }
 
 .page-content {
   flex: 1;
-  padding: 20px 24px 28px;
+  padding: 24px 32px 40px;
   overflow-y: auto;
   overflow-x: hidden;
   position: relative;
@@ -92,15 +77,11 @@
 
 @media screen and (max-width: 1200px) {
   .page-content {
-    padding: 18px 20px;
+    padding: 20px 24px 32px;
   }
 }
 
 @media screen and (max-width: 768px) {
-  .dashboard-layout {
-    flex-direction: column;
-  }
-
   .dashboard-layout-content {
     width: 100% !important;
     max-width: 100% !important;
@@ -112,21 +93,16 @@
     display: none;
   }
 
-  .topbar-wrapper {
-    padding: 10px 12px 0;
-  }
-
   .page-content {
-    padding: 14px 12px 24px;
+    padding: 16px 16px 24px;
     max-width: 100% !important;
-    box-sizing: border-box;
   }
 }
 
-/* Mobile Sidebar Drawer Styling */
+/* Mobile navigation drawer */
 .mobile-sidebar-drawer .ant-drawer-body {
   padding: 0 !important;
-  background: var(--sidebar-bg);
+  background: var(--surface);
   height: 100%;
   overflow: hidden;
 }
@@ -136,6 +112,23 @@
   position: static !important;
   width: 100% !important;
   height: 100% !important;
-  box-shadow: none !important;
   border-right: none !important;
+}
+
+/* Mobile menu: the drawer's header and body match the navy sidebar */
+.mobile-sidebar-drawer .ant-drawer-header,
+.mobile-sidebar-drawer .ant-drawer-body {
+  background: var(--navy-900);
+}
+
+.mobile-sidebar-drawer .ant-drawer-header {
+  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.mobile-sidebar-drawer .ant-drawer-close {
+  color: rgba(255, 255, 255, 0.8);
+}
+
+.mobile-sidebar-drawer .ant-drawer-close:hover {
+  color: #FFFFFF;
 }

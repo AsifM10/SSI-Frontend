@@ -86,28 +86,10 @@ export const verifierApi = {
   },
 
   async rejectPresentation(presExId, reason = "Verifier rejected presentation") {
-    try {
-      const res = await apiClient.post(ENDPOINTS.VERIFIER.VERIFICATION_REJECT(presExId), { reason });
-      return res.data;
-    } catch (err) {
-      // Fallback: problem-report in present-proof 2.0 or 1.0
-      try {
-        const fbRes = await apiClient.post(`/present-proof-2.0/records/${presExId}/problem-report`, {
-          description: reason,
-        });
-        return fbRes.data;
-      } catch {
-        try {
-          const fbRes2 = await apiClient.post(`/present-proof/records/${presExId}/problem-report`, {
-            explain_ltxt: reason,
-          });
-          return fbRes2.data;
-        } catch {
-          throw err;
-        }
-      }
-    }
+    const res = await apiClient.post(ENDPOINTS.VERIFIER.VERIFICATION_REJECT(presExId), { reason });
+    return res.data;
   },
+
 
   // 2.5 Proof Templates
   async getProofTemplates() {
@@ -151,6 +133,33 @@ export const verifierApi = {
 
   async getQrResults(inviMsgId) {
     const res = await apiClient.get(ENDPOINTS.VERIFIER.QR_RECORD_RESULTS(inviMsgId));
+    return res.data;
+  },
+
+  // Plugins: outside web apps with their own limited key. Keys come back only on create
+  // and on "new key"; they are never stored here.
+  async listPlugins() {
+    const res = await apiClient.get(ENDPOINTS.VERIFIER.PLUGINS);
+    return res.data;
+  },
+
+  async createPlugin(payload) {
+    const res = await apiClient.post(ENDPOINTS.VERIFIER.PLUGINS, payload);
+    return res.data;
+  },
+
+  async updatePlugin(pluginId, payload) {
+    const res = await apiClient.patch(ENDPOINTS.VERIFIER.PLUGIN_ITEM(pluginId), payload);
+    return res.data;
+  },
+
+  async stopPlugin(pluginId) {
+    const res = await apiClient.delete(ENDPOINTS.VERIFIER.PLUGIN_ITEM(pluginId));
+    return res.data;
+  },
+
+  async replacePluginKey(pluginId, payload = {}) {
+    const res = await apiClient.post(ENDPOINTS.VERIFIER.PLUGIN_KEYS(pluginId), payload);
     return res.data;
   },
 };

@@ -11,6 +11,7 @@ import {
   markNotificationRead,
 } from "../../store/slices/notificationsSlice";
 import "./NotificationBell.css";
+import { stripLeadingEmoji } from "../../utils/helpers";
 
 export const NotificationBell = () => {
   const navigate = useNavigate();
@@ -20,7 +21,7 @@ export const NotificationBell = () => {
   const [open, setOpen] = useState(false);
 
   useEffect(() => {
-    dispatch(fetchNotifications({ limit: 10 }));
+    dispatch(fetchNotifications());
   }, [dispatch]);
 
   const handleMarkAllRead = () => {
@@ -58,7 +59,7 @@ export const NotificationBell = () => {
               className={`notification-item ${!item.isRead ? "unread" : ""}`}
               onClick={() => handleItemClick(item.id)}
             >
-              <div className="notification-item-title">{item.title}</div>
+              <div className="notification-item-title">{stripLeadingEmoji(item.title)}</div>
               <div className="notification-item-desc">{item.message}</div>
               <div className="notification-item-time">
                 {item.createdAt ? new Date(item.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : "Just now"}

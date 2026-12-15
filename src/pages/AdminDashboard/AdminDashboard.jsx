@@ -25,7 +25,6 @@ import {
   CheckCircleOutlined,
   PlusOutlined,
   SearchOutlined,
-  ReloadOutlined,
   ClusterOutlined,
   BankOutlined,
   ClockCircleOutlined,
@@ -33,16 +32,12 @@ import {
   EyeOutlined,
   DeleteOutlined,
   CheckOutlined,
-  StopOutlined,
   ApiOutlined,
   ArrowRightOutlined,
   LockOutlined,
-  InfoCircleOutlined,
   SafetyCertificateOutlined,
   AuditOutlined,
-  GlobalOutlined,
   QuestionCircleOutlined,
-  FileTextOutlined,
   MailOutlined,
   UserOutlined,
   IdcardOutlined,
@@ -50,11 +45,24 @@ import {
   EditOutlined,
   CopyOutlined,
 } from "@ant-design/icons";
+import StatusTag from "../../components/status/StatusTag";
+import BarChart from "../../components/charts/BarChart";
+import countByDay from "../../components/charts/countByDay";
 import DashboardLayout from "../../layouts/DashboardLayout/DashboardLayout";
 import StatCard from "../../components/cards/StatCard/StatCard";
 import EmailOtpModal from "../../components/modals/EmailOtpModal/EmailOtpModal";
-import { adminService, authService } from "../../services/apiClient";
+import { adminService } from "../../services/apiClient";
+import { SystemHealthPanel, SystemHealthSummary } from "../../components/SystemHealth/SystemHealth";
 import "./AdminDashboard.css";
+import { pageTitle, PORTAL_NAMES, ROLE_LABELS, roleLabel } from "../../copy/terms";
+
+// Display names for activity-log categories; the stored values stay as they are
+const AUDIT_CATEGORY_LABELS = {
+  "Organization Onboarding": "Organization requests",
+  "User Governance": "User accounts",
+  "Tenant Configuration": "Organization settings",
+  "Credentials & Proofs": "Documents and verifications",
+};
 
 const { TextArea } = Input;
 
@@ -66,7 +74,6 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
   const [tenants, setTenants] = useState([]);
   const [serverConfig, setServerConfig] = useState(null);
   const [auditLogs, setAuditLogs] = useState([]);
-  const [health, setHealth] = useState(null);
 
   // Filters: Organization Requests
   const [requestSearch, setRequestSearch] = useState("");
@@ -84,12 +91,10 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
   const [auditCategoryFilter, setAuditCategoryFilter] = useState("all");
 
   // Modals & Drawers
-  const [isUserModalOpen, setIsUserModalOpen] = useState(false);
   const [selectedUserForView, setSelectedUserForView] = useState(null);
   const [selectedTenantForConfig, setSelectedTenantForConfig] = useState(null);
   const [isTenantModalOpen, setIsTenantModalOpen] = useState(false);
   const [selectedAuditLog, setSelectedAuditLog] = useState(null);
-  const [isGuideModalOpen, setIsGuideModalOpen] = useState(false);
 
   // Email OTP modal state in AdminDashboard
   const [adminOtpModalData, setAdminOtpModalData] = useState({
@@ -110,18 +115,16 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
   const [isSavingPhone, setIsSavingPhone] = useState(false);
 
   const [tenantConfigForm] = Form.useForm();
-  const [userForm] = Form.useForm();
 
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [uRes, resRes, tenRes, srvRes, logRes, hRes] = await Promise.all([
+      const [uRes, resRes, tenRes, srvRes, logRes] = await Promise.all([
         adminService.getUsers(),
         adminService.getReservations(),
         adminService.getTenants(),
         adminService.getServerConfig(),
         adminService.getAuditLogs(),
-        adminService.getSystemHealth(),
       ]);
 
       if (uRes?.success) setUsers(uRes.data || []);
@@ -129,7 +132,6 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
       if (tenRes?.success) setTenants(tenRes.data || []);
       if (srvRes?.success) setServerConfig(srvRes.data || {});
       if (logRes?.success) setAuditLogs(logRes.data || []);
-      if (hRes?.success) setHealth(hRes.data || {});
     } catch {
       message.error("Failed to load admin management data");
     } finally {
@@ -141,13 +143,12 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
     let isMounted = true;
     (async () => {
       try {
-        const [uRes, resRes, tenRes, srvRes, logRes, hRes] = await Promise.all([
+        const [uRes, resRes, tenRes, srvRes, logRes] = await Promise.all([
           adminService.getUsers(),
           adminService.getReservations(),
           adminService.getTenants(),
           adminService.getServerConfig(),
           adminService.getAuditLogs(),
-          adminService.getSystemHealth(),
         ]);
         if (isMounted) {
           if (uRes?.success) setUsers(uRes.data || []);
@@ -155,7 +156,6 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
           if (tenRes?.success) setTenants(tenRes.data || []);
           if (srvRes?.success) setServerConfig(srvRes.data || {});
           if (logRes?.success) setAuditLogs(logRes.data || []);
-          if (hRes?.success) setHealth(hRes.data || {});
           setLoading(false);
         }
       } catch {
@@ -518,48 +518,22 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
     try {
       const res = await adminService.updateTenantConfig(selectedTenantForConfig.tenant_id, values);
       if (res?.success) {
-        message.success("Tenant configuration updated successfully!");
+        message.success("Organization settings saved");
         setIsTenantModalOpen(false);
         await loadData();
       }
     } catch {
-      message.error("Failed to update tenant configuration");
+      message.error("The organization settings could not be saved");
     }
   };
 
   const handleDeleteTenant = async (tenantId) => {
     try {
       await adminService.deleteTenant(tenantId);
-      message.success("Tenant deleted from active directory");
+      message.success("Organization removed");
       await loadData();
     } catch {
-      message.error("Failed to delete tenant");
-    }
-  };
-
-  // User Actions
-  const handleCreateUser = async (values) => {
-    try {
-      const res = await adminService.saveUser(values);
-      if (res?.success || res?.status === 200 || res?.data) {
-        message.success(`User ${values.username} registered successfully!`);
-        setIsUserModalOpen(false);
-        userForm.resetFields();
-        await loadData();
-
-        const cleanEmail = values.email || (values.username?.includes("@") ? values.username : `${values.username}@cdac.in`);
-        const createdUserId = res?.data?.userId || res?.data?.id || res?.userId || "";
-        setAdminOtpModalData({
-          open: true,
-          email: cleanEmail,
-          userId: createdUserId,
-          title: "Verify Email OTP",
-        });
-      } else {
-        message.error(res?.message || "Failed to create user");
-      }
-    } catch (err) {
-      message.error(err?.message || "Failed to create user");
+      message.error("The organization could not be removed");
     }
   };
 
@@ -594,7 +568,7 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
           record
         );
         if (res?.success || res?.status === 200 || res?.data) {
-          message.success(`User approved and provisioned successfully!`);
+          message.success("Approved. The account is set up.");
           await loadData();
         } else {
           const errMsg = formatApprovalError(res?.message, record, userId);
@@ -734,39 +708,25 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
     if (state === "approved") {
       return (
         <Space size={4} wrap>
-          <Tag color="success" icon={<CheckCircleOutlined />} style={{ whiteSpace: "nowrap" }}>
-            APPROVED
-          </Tag>
-          {provisioningStatus === "completed" && (
-            <Tag color="blue" style={{ fontSize: 11, whiteSpace: "nowrap" }}>
-              PROVISIONED
-            </Tag>
-          )}
+          <StatusTag tone="ok" label="Approved" />
+          {provisioningStatus === "completed" && <StatusTag tone="info" label="Account ready" />}
         </Space>
       );
     }
     if (state === "denied") {
-      return (
-        <Tag color="error" icon={<CloseCircleOutlined />} style={{ whiteSpace: "nowrap" }}>
-          REJECTED
-        </Tag>
-      );
+      return <StatusTag tone="bad" label="Rejected" />;
     }
-    return (
-      <Tag color="gold" icon={<ClockCircleOutlined />} style={{ whiteSpace: "nowrap" }}>
-        PENDING REVIEW
-      </Tag>
-    );
+    return <StatusTag tone="warn" label="Waiting for review" />;
   };
 
   // Role tag helper
   const renderRoleTag = (role) => {
     const map = {
       issuer: { color: "blue", label: "ISSUER" },
-      verifier: { color: "gold", label: "VERIFIER" },
-      both: { color: "purple", label: "ISSUER & VERIFIER" },
-      holder: { color: "cyan", label: "HOLDER" },
-      admin: { color: "geekblue", label: "ADMIN" },
+      verifier: { color: "default", label: "VERIFIER" },
+      both: { color: "default", label: "ISSUER & VERIFIER" },
+      holder: { color: "default", label: "HOLDER" },
+      admin: { color: "default", label: "ADMIN" },
     };
     const conf = map[role] || { color: "default", label: (role || "ENTERPRISE").toUpperCase() };
     return (
@@ -786,7 +746,7 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
       render: (t) => <span className="mono-badge">{t}</span>,
     },
     {
-      title: "Agent / Organization",
+      title: "Organization",
       dataIndex: "tenant_name",
       key: "tenant_name",
       width: 220,
@@ -796,7 +756,7 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
             {r.organizationName || t || r.contact_name || `@${r.username}`}
           </div>
           <div className="mono-subtext" style={{ fontSize: 11 }}>
-            @{r.username} • {r.issuerDomain ? `${r.issuerDomain} Sector` : r.verifierDomain ? `${r.verifierDomain} Sector` : r.organization_type || "Participant Agent"}
+            @{r.username} • {r.issuerDomain ? `${r.issuerDomain} Sector` : r.verifierDomain ? `${r.verifierDomain} Sector` : r.organization_type || "Organization"}
           </div>
         </div>
       ),
@@ -834,7 +794,7 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
           </div>
           <div className="mono-subtext" style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
             <span>{r.contact_email}</span>
-            {r.phone && <span style={{ color: "var(--text-secondary)" }}>• 📞 {r.phone}</span>}
+            {r.phone && <span style={{ color: "var(--text-secondary)" }}>• {r.phone}</span>}
           </div>
         </div>
       ),
@@ -886,15 +846,15 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
           {record.state === "pending" && (
             <Popconfirm
               title="Approve organization onboarding?"
-              description="This will verify email and provision their dedicated tenant wallet."
+              description="This confirms their email and sets up their account and digital identity wallet."
               onConfirm={() => handleApproveRequest(record)}
-              okText="Approve & Provision"
+              okText="Approve"
               cancelText="Cancel"
             >
               <Button
                 size="small"
                 type="primary"
-                style={{ background: "#10B981", borderColor: "#10B981" }}
+                style={{ background: "var(--success-color)", borderColor: "var(--success-color)" }}
               >
                 Approve
               </Button>
@@ -962,10 +922,10 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
       key: "role",
       width: 130,
       render: (r) => {
-        const colors = { issuer: "blue", holder: "cyan", verifier: "gold", admin: "purple" };
+        const colors = { issuer: "default", holder: "default", verifier: "default", admin: "default" };
         return (
           <Tag color={colors[r] || "default"} style={{ whiteSpace: "nowrap", fontWeight: 600 }}>
-            {(r || "holder").toUpperCase()}
+            {roleLabel(r || "holder")}
           </Tag>
         );
       },
@@ -977,12 +937,12 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
       width: 130,
       render: (s) => {
         const map = {
-          active: <Tag color="success" style={{ whiteSpace: "nowrap" }}>ACTIVE</Tag>,
-          pending: <Tag color="warning" style={{ whiteSpace: "nowrap" }}>PENDING</Tag>,
-          suspended: <Tag color="error" style={{ whiteSpace: "nowrap" }}>SUSPENDED</Tag>,
-          rejected: <Tag color="default" style={{ whiteSpace: "nowrap" }}>REJECTED</Tag>,
+          active: <StatusTag tone="ok" label="Active" />,
+          pending: <StatusTag tone="warn" label="Pending" />,
+          suspended: <StatusTag tone="bad" label="Suspended" />,
+          rejected: <StatusTag tone="neutral" label="Rejected" />,
         };
-        return map[s] || <Tag style={{ whiteSpace: "nowrap" }}>{(s || "active").toUpperCase()}</Tag>;
+        return map[s] || <StatusTag tone="neutral" label={s || "Active"} />;
       },
     },
     {
@@ -1017,19 +977,19 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
               okText="Activate Account"
               cancelText="Cancel"
             >
-              <Button size="small" type="primary" style={{ background: "#10B981", borderColor: "#10B981" }}>
+              <Button size="small" type="primary" style={{ background: "var(--success-color)", borderColor: "var(--success-color)" }}>
                 Activate
               </Button>
             </Popconfirm>
           ) : record.status === "rejected" ? null : (
             <Popconfirm
               title="Approve user registration?"
-              description="This will verify email requirement and provision a dedicated tenant enclave on the CDAC-SSI ledger."
+              description="This confirms their email and sets up their organization account on the network."
               onConfirm={() => handleUpdateUserStatus(record.id, "active", record)}
-              okText="Approve & Provision"
+              okText="Approve"
               cancelText="Cancel"
             >
-              <Button size="small" type="primary" style={{ background: "#10B981", borderColor: "#10B981" }}>
+              <Button size="small" type="primary" style={{ background: "var(--success-color)", borderColor: "var(--success-color)" }}>
                 Approve
               </Button>
             </Popconfirm>
@@ -1055,28 +1015,26 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
   // Columns: Tenants
   const tenantColumns = [
     {
-      title: "Tenant ID",
+      title: "Account reference",
       dataIndex: "tenant_id",
       key: "tenant_id",
       width: 140,
       render: (t) => <span className="mono-badge">{t}</span>,
     },
     {
-      title: "Tenant / Organization Name",
+      title: "Organization",
       dataIndex: "tenant_name",
       key: "tenant_name",
       width: 220,
       render: (n) => <strong>{n}</strong>,
     },
     {
-      title: "Provisioning Status",
+      title: "Setup status",
       dataIndex: "is_active",
       key: "is_active",
       width: 150,
       render: (active) => (
-        <Tag color={active ? "success" : "default"} icon={active ? <CheckCircleOutlined /> : <StopOutlined />}>
-          {active ? "PROVISIONED & ACTIVE" : "INACTIVE"}
-        </Tag>
+        <StatusTag tone={active ? "ok" : "neutral"} label={active ? "Ready and active" : "Inactive"} />
       ),
     },
     {
@@ -1085,23 +1043,23 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
       width: 200,
       render: (_, r) => (
         <Space size={4} wrap>
-          {r.canBecomeIssuer ? <Tag color="blue">Issuer Authority</Tag> : <Tag color="default">Verifier Only</Tag>}
-          {r.enable_ledger_switch && <Tag color="purple">Multi-Ledger Switch</Tag>}
+          {r.canBecomeIssuer ? <Tag color="blue">Can issue documents</Tag> : <Tag color="default">Can only verify</Tag>}
+          {r.enable_ledger_switch && <Tag>Can switch networks</Tag>}
         </Space>
       ),
     },
     {
-      title: "Ledger Connectivity",
+      title: "Network",
       key: "ledger",
       width: 160,
       render: () => (
         <a href="http://10.210.13.22:9000/" target="_blank" rel="noopener noreferrer">
-          <Tag color="cyan">CDAC-SSI Ledger</Tag>
+          <Tag>C-DAC SSI network</Tag>
         </a>
       ),
     },
     {
-      title: "API Credential Status",
+      title: "Access key",
       dataIndex: "api_key_masked",
       key: "api_key_masked",
       width: 180,
@@ -1137,7 +1095,7 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
       render: (id) => <span className="mono-badge">{id}</span>,
     },
     {
-      title: "Event Action",
+      title: "What happened",
       dataIndex: "event",
       key: "event",
       width: 200,
@@ -1147,7 +1105,7 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
           {r.category && (
             <div style={{ marginTop: 2 }}>
               <Tag color="blue" style={{ fontSize: 10, lineHeight: "16px", padding: "0 4px" }}>
-                {r.category}
+                {AUDIT_CATEGORY_LABELS[r.category] || r.category}
               </Tag>
             </div>
           )}
@@ -1155,14 +1113,14 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
       ),
     },
     {
-      title: "Initiator",
+      title: "Done by",
       dataIndex: "user",
       key: "user",
       width: 170,
       render: (u) => <span className="mono-subtext">{u}</span>,
     },
     {
-      title: "Target / Organization",
+      title: "Affected",
       dataIndex: "target",
       key: "target",
       width: 180,
@@ -1215,11 +1173,11 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
   ];
 
   const tabTitles = {
-    dashboard: "Admin Portal • Overview",
-    requests: "Admin Portal • Organization Requests",
-    users: "Admin Portal • User Accounts",
-    system: "Admin Portal • Infrastructure",
-    audit: "Admin Portal • Audit Logs",
+    dashboard: pageTitle("admin", "Overview"),
+    requests: pageTitle("admin", "Organization requests"),
+    users: pageTitle("admin", "User accounts"),
+    system: pageTitle("admin", "System health"),
+    audit: pageTitle("admin", "Activity log"),
   };
 
   const nodeStatusAction = (
@@ -1229,7 +1187,7 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
         alignItems: "center",
         gap: 6,
         padding: "4px 12px",
-        borderRadius: 20,
+        borderRadius: 8,
         background: "var(--surface-2)",
         border: "1px solid var(--border-color)",
         fontSize: 12,
@@ -1237,22 +1195,21 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
         color: "var(--text-primary)",
       }}
     >
-      <SafetyCertificateOutlined style={{ color: "#2563EB" }} />
+      <SafetyCertificateOutlined style={{ color: "var(--primary-color)" }} />
       <a
         href="http://10.210.13.22:9000/"
         target="_blank"
         rel="noopener noreferrer"
         style={{ color: "inherit", textDecoration: "none", display: "inline-flex", alignItems: "center", gap: 6 }}
-        title="Open CDAC-SSI Ledger Explorer (http://10.210.13.22:9000/)"
+        title="Open the network explorer"
       >
-        <span>Ledger: CDAC-SSI Ledger</span>
-        <span style={{ width: 8, height: 8, borderRadius: "50%", background: "#10B981", display: "inline-block" }} />
+        <span>Network: C-DAC SSI</span>
       </a>
     </div>
   );
 
   return (
-    <DashboardLayout title={tabTitles[activeTab] || "Admin Portal"} role="admin" actions={nodeStatusAction}>
+    <DashboardLayout title={tabTitles[activeTab] || PORTAL_NAMES.admin} role="admin" actions={nodeStatusAction}>
       <div className="admin-dashboard animate-in">
         {/* ========================================================= */}
         {/* TAB: OVERVIEW                                             */}
@@ -1264,16 +1221,16 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
               <div
                 onClick={() => navigate("/admin-requests")}
                 style={{ cursor: "pointer" }}
-                title="Click to view Organization Requests"
+                title="Open organization requests"
               >
                 <StatCard
                   title="PENDING REQUESTS"
                   value={pendingRequests.length}
-                  label="Awaiting Governance Review"
+                  label="Waiting for review"
                   accent={{
-                    color: "#2563EB",
-                    bg: "#EFF6FF",
-                    grad: "linear-gradient(135deg, #1B365D, #2563EB)",
+                    color: "var(--primary-color)",
+                    bg: "var(--primary-light)",
+
                     icon: <BankOutlined />,
                   }}
                 />
@@ -1282,16 +1239,16 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
               <div
                 onClick={() => navigate("/admin-system")}
                 style={{ cursor: "pointer" }}
-                title="Click to view Infrastructure & Active Tenants"
+                title="Open system health and organizations"
               >
                 <StatCard
-                  title="ACTIVE TENANTS"
+                  title="Organizations"
                   value={tenants.length}
-                  label="Provisioned Organizations"
+                  label="Organizations set up"
                   accent={{
-                    color: "#2563EB",
-                    bg: "#EFF6FF",
-                    grad: "linear-gradient(135deg, #1B365D, #2563EB)",
+                    color: "var(--primary-color)",
+                    bg: "var(--primary-light)",
+
                     icon: <ClusterOutlined />,
                   }}
                 />
@@ -1300,16 +1257,16 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
               <div
                 onClick={() => navigate("/admin-users")}
                 style={{ cursor: "pointer" }}
-                title="Click to manage User Accounts"
+                title="Open user accounts"
               >
                 <StatCard
-                  title="TOTAL SYSTEM USERS"
+                  title="User accounts"
                   value={users.length}
-                  label="Registered Identity Accounts"
+                  label="Registered people and organizations"
                   accent={{
-                    color: "#2563EB",
-                    bg: "#EFF6FF",
-                    grad: "linear-gradient(135deg, #1B365D, #2563EB)",
+                    color: "var(--primary-color)",
+                    bg: "var(--primary-light)",
+
                     icon: <UsergroupAddOutlined />,
                   }}
                 />
@@ -1318,28 +1275,30 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
               <div
                 onClick={() => navigate("/admin-audit")}
                 style={{ cursor: "pointer" }}
-                title="Click to view Audit Logs"
+                title="Open the activity log"
               >
                 <StatCard
                   title="AUDIT EVENTS"
                   value={auditLogs.length}
-                  label="Recorded Governance Activity"
+                  label="Actions recorded"
                   accent={{
-                    color: "#2563EB",
-                    bg: "#EFF6FF",
-                    grad: "linear-gradient(135deg, #1B365D, #2563EB)",
+                    color: "var(--primary-color)",
+                    bg: "var(--primary-light)",
+
                     icon: <AuditOutlined />,
                   }}
                 />
               </div>
             </div>
 
+            <SystemHealthSummary />
+
             {/* Simplified Administration & Governance Banner */}
             <div className="overview-action-banner animate-in-d1">
               <div className="overview-banner-title">
-                <h2>Network Administration & Governance Control</h2>
+                <h2>Administration</h2>
                 <p>
-                  Review and authorize onboarding requests for organizations joining the SSI network as Issuers, Verifiers, or Enterprise Participants.
+                  Review requests from organizations that want to issue or verify digital documents.
                 </p>
               </div>
               <div className="overview-action-btns">
@@ -1347,20 +1306,29 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
                   type="primary"
                   icon={<BankOutlined />}
                   onClick={() => navigate("/admin-requests")}
-                  style={{ background: "#1B365D", borderColor: "#1B365D", fontWeight: 600 }}
+                  style={{ background: "var(--primary-dark)", borderColor: "var(--primary-color)", fontWeight: 600 }}
                 >
-                  Review Pending Requests ({pendingRequests.length})
-                </Button>
-                <Button icon={<UsergroupAddOutlined />} onClick={() => setIsUserModalOpen(true)}>
-                  Register User
-                </Button>
-                <Button icon={<FileTextOutlined />} onClick={() => setIsGuideModalOpen(true)}>
-                  Onboarding Workflow Guide
+                  Review requests ({pendingRequests.length})
                 </Button>
                 <Button icon={<SettingOutlined />} onClick={() => navigate("/admin-system")}>
                   Infrastructure
                 </Button>
               </div>
+            </div>
+
+            {/* Registration requests over the last 14 days */}
+            <div className="content-card">
+              <div className="chart-card-head">
+                <h3>Registration requests, last 14 days</h3>
+                <span>{reservations.length} in total</span>
+              </div>
+              <BarChart
+                data={countByDay(reservations, 14)}
+                height={190}
+                label="Registration requests per day"
+                valueLabel="requests"
+                emptyText="No registration requests in the last 14 days."
+              />
             </div>
 
             {/* Prominent Pending Organization Requests Section */}
@@ -1373,19 +1341,19 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
                       {pendingRequests.length > 0 && (
                         <Badge
                           count={pendingRequests.length}
-                          style={{ backgroundColor: "#F59E0B", marginLeft: 10 }}
+                          style={{ backgroundColor: "var(--warning-color)", marginLeft: 10 }}
                         />
                       )}
                     </h2>
                     <p className="issuance-subtab-desc">
-                      Organizations awaiting administrative review and tenant enclave provisioning
+                      Organizations waiting for you to review and set up their account
                     </p>
                   </div>
                 </div>
                 <Button
                   type="link"
                   onClick={() => navigate("/admin-requests")}
-                  style={{ fontWeight: 600, color: "#2563EB" }}
+                  style={{ fontWeight: 600, color: "var(--primary-color)" }}
                 >
                   View All Requests ({reservations.length}) <ArrowRightOutlined />
                 </Button>
@@ -1393,12 +1361,12 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
 
               {pendingRequests.length === 0 ? (
                 <div style={{ textAlign: "center", padding: "36px 16px", color: "var(--text-secondary)" }}>
-                  <CheckCircleOutlined style={{ fontSize: 36, color: "#10B981", marginBottom: 12 }} />
+                  <CheckCircleOutlined style={{ fontSize: 36, color: "var(--success-text)", marginBottom: 12 }} />
                   <div style={{ fontSize: 16, fontWeight: 600, color: "var(--text-primary)" }}>
                     No Pending Organization Requests
                   </div>
                   <div style={{ fontSize: 13, marginTop: 4 }}>
-                    All submitted onboarding applications have been reviewed.
+                    Every request has been reviewed.
                   </div>
                 </div>
               ) : (
@@ -1423,21 +1391,21 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
           <div className="content-card animate-in">
             <div className="issuance-subtab-toolbar">
               <div>
-                <h2 className="issuance-subtab-title">Organization Requests & Governance Approval</h2>
+                <h2 className="issuance-subtab-title">Organization requests</h2>
                 <p className="issuance-subtab-desc">
-                  Review, approve, or reject onboarding applications from organizations joining the decentralized network.
+                  Approve or reject organizations that want to join the network.
                 </p>
                 <div style={{ display: "flex", gap: 8, marginTop: 10, flexWrap: "wrap" }}>
                   {[
-                    { key: "all", label: `ALL (${reservations.length})` },
-                    { key: "pending", label: `PENDING REVIEW (${pendingRequests.length})` },
+                    { key: "all", label: `All (${reservations.length})` },
+                    { key: "pending", label: `Pending review (${pendingRequests.length})` },
                     {
                       key: "approved",
-                      label: `APPROVED (${reservations.filter((r) => r.state === "approved").length})`,
+                      label: `Approved (${reservations.filter((r) => r.state === "approved").length})`,
                     },
                     {
                       key: "denied",
-                      label: `REJECTED (${reservations.filter((r) => r.state === "denied").length})`,
+                      label: `Rejected (${reservations.filter((r) => r.state === "denied").length})`,
                     },
                   ].map((filter) => (
                     <Button
@@ -1447,9 +1415,9 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
                       onClick={() => setRequestStatusFilter(filter.key)}
                       style={
                         requestStatusFilter === filter.key && filter.key === "pending"
-                          ? { background: "#F59E0B", borderColor: "#F59E0B" }
+                          ? { background: "var(--warning-color)", borderColor: "var(--warning-color)" }
                           : requestStatusFilter === filter.key
-                          ? { background: "#1B365D", borderColor: "#1B365D" }
+                          ? { background: "var(--primary-dark)", borderColor: "var(--primary-color)" }
                           : {}
                       }
                     >
@@ -1466,9 +1434,9 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
                   style={{ width: 160 }}
                   options={[
                     { value: "all", label: "All Requested Roles" },
-                    { value: "issuer", label: "Issuer Role" },
-                    { value: "verifier", label: "Verifier Role" },
-                    { value: "both", label: "Issuer & Verifier" },
+                    { value: "issuer", label: "Issuing organization" },
+                    { value: "verifier", label: "Verifying organization" },
+                    { value: "both", label: "Issues and verifies" },
                   ]}
                 />
                 <Input
@@ -1501,9 +1469,9 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
           <div className="content-card animate-in">
             <div className="issuance-subtab-toolbar">
               <div>
-                <h2 className="issuance-subtab-title">Identity & User Governance Directory</h2>
+                <h2 className="issuance-subtab-title">User accounts</h2>
                 <p className="issuance-subtab-desc">
-                  Manage individual identity accounts, role assignments, and access status across all portals.
+                  Everyone with an account, their role and whether they can sign in.
                 </p>
                 <div style={{ display: "flex", gap: 8, marginTop: 10, flexWrap: "wrap" }}>
                   {["all", "active", "pending", "suspended"].map((st) => (
@@ -1512,9 +1480,9 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
                       size="small"
                       type={userStatusFilter === st ? "primary" : "default"}
                       onClick={() => setUserStatusFilter(st)}
-                      style={userStatusFilter === st ? { background: "#1B365D", borderColor: "#1B365D" } : {}}
+                      style={userStatusFilter === st ? { background: "var(--primary-dark)", borderColor: "var(--primary-color)" } : {}}
                     >
-                      {st.toUpperCase()}
+                      {st.charAt(0).toUpperCase() + st.slice(1).toLowerCase()}
                     </Button>
                   ))}
                 </div>
@@ -1527,9 +1495,9 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
                   style={{ width: 140 }}
                   options={[
                     { value: "all", label: "All Roles" },
-                    { value: "issuer", label: "Issuer" },
-                    { value: "holder", label: "Holder" },
-                    { value: "verifier", label: "Verifier" },
+                    { value: "issuer", label: ROLE_LABELS.issuer },
+                    { value: "holder", label: ROLE_LABELS.holder },
+                    { value: "verifier", label: ROLE_LABELS.verifier },
                     { value: "admin", label: "Admin" },
                   ]}
                 />
@@ -1541,14 +1509,6 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
                   style={{ width: 200 }}
                   allowClear
                 />
-                <Button
-                  type="primary"
-                  icon={<PlusOutlined />}
-                  onClick={() => setIsUserModalOpen(true)}
-                  style={{ background: "#1B365D", borderColor: "#1B365D" }}
-                >
-                  Register User
-                </Button>
               </div>
             </div>
 
@@ -1569,109 +1529,16 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
         {/* ========================================================= */}
         {activeTab === "system" && (
           <>
-            {/* Section A: System Health Diagnostics */}
-            <div className="content-card animate-in-d1">
-              <div className="issuance-subtab-toolbar">
-                <div>
-                  <h2 className="issuance-subtab-title">System Health & Agent Connectivity</h2>
-                  <p className="issuance-subtab-desc">
-                    Operational status of decentralized agent enclaves, ledger nodes, and innkeeper services.
-                  </p>
-                </div>
-                <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
-                  <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
-                    Live CDAC-SSI Node Telemetry
-                  </span>
-                  <Button onClick={loadData} icon={<ReloadOutlined />} size="small">
-                    Refresh Diagnostics
-                  </Button>
-                </div>
-              </div>
-
-              <div className="infra-health-grid">
-                <div className="infra-health-card">
-                  <div className="infra-health-header">
-                    <span className="infra-service-title">Issuer Agent</span>
-                    <Tag color="success" icon={<CheckCircleOutlined />}>ONLINE</Tag>
-                  </div>
-                  <div className="infra-health-desc">Aries Cloud Agent Python v{serverConfig?.acapy_version || "0.11.0"}</div>
-                  <div className="infra-health-meta">Schema & Credential Issuance Ready</div>
-                </div>
-
-                <div className="infra-health-card">
-                  <div className="infra-health-header">
-                    <span className="infra-service-title">Holder Enclave</span>
-                    <Tag color="success" icon={<CheckCircleOutlined />}>ONLINE</Tag>
-                  </div>
-                  <div className="infra-health-desc">Encrypted Edge Wallet Storage</div>
-                  <div className="infra-health-meta">AnonCreds & W3C VC Compatible</div>
-                </div>
-
-                <div className="infra-health-card">
-                  <div className="infra-health-header">
-                    <span className="infra-service-title">Verifier Gateway</span>
-                    <Tag color="success" icon={<CheckCircleOutlined />}>ONLINE</Tag>
-                  </div>
-                  <div className="infra-health-desc">Presentation Proof Verification Engine</div>
-                  <div className="infra-health-meta">Zero-Knowledge Proof Evaluator Active</div>
-                </div>
-
-                <div className="infra-health-card">
-                  <div className="infra-health-header">
-                    <span className="infra-service-title">Innkeeper Multi-Tenant</span>
-                    <Tag color="blue" icon={<ClusterOutlined />}>ACTIVE</Tag>
-                  </div>
-                  <div className="infra-health-desc">Traction v{serverConfig?.traction_version || "2.0.0"} Multi-Tenant Hub</div>
-                  <div className="infra-health-meta">{tenants.length} Tenant Enclaves Isolated</div>
-                </div>
-
-                <div className="infra-health-card">
-                  <div className="infra-health-header">
-                    <span className="infra-service-title">Distributed Ledger</span>
-                    <Tag color="cyan" icon={<GlobalOutlined />}>CONNECTED</Tag>
-                  </div>
-                  <div className="infra-health-desc">
-                    <a
-                      href="http://10.210.13.22:9000/"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      style={{ color: "inherit", textDecoration: "none" }}
-                    >
-                      CDAC-SSI Ledger Consortium Node
-                    </a>
-                  </div>
-                  <div className="infra-health-meta">
-                    <a
-                      href="http://10.210.13.22:9000/"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      style={{ color: "#2563EB" }}
-                    >
-                      http://10.210.13.22:9000/
-                    </a>
-                  </div>
-                </div>
-
-                <div className="infra-health-card">
-                  <div className="infra-health-header">
-                    <span className="infra-service-title">Health Check Monitor</span>
-                    <Tag color="default">REAL-TIME</Tag>
-                  </div>
-                  <div className="infra-health-desc">
-                    Last Check: {health?.lastSync ? new Date(health.lastSync).toLocaleTimeString() : "Synchronized"}
-                  </div>
-                  <div className="infra-health-meta">All 5 Core Services Responding</div>
-                </div>
-              </div>
-            </div>
+            {/* Section A: System Health (real checks from GET /server/health) */}
+            <SystemHealthPanel />
 
             {/* Section B: Active Multi-Tenant Organizations */}
             <div className="content-card animate-in-d2">
               <div className="issuance-subtab-toolbar">
                 <div>
-                  <h2 className="issuance-subtab-title">Active Multi-Tenant Organizations ({tenants.length})</h2>
+                  <h2 className="issuance-subtab-title">Organizations ({tenants.length})</h2>
                   <p className="issuance-subtab-desc">
-                    Provisioned organizations operating isolated agent enclaves with assigned capabilities.
+                    Organizations with an account, and what each one may do.
                   </p>
                 </div>
               </div>
@@ -1695,15 +1562,16 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
                     key: "advanced-infra",
                     label: (
                       <span style={{ fontWeight: 600, color: "var(--text-primary)", fontSize: 15 }}>
-                        <SettingOutlined style={{ marginRight: 8, color: "#2563EB" }} />
-                        Advanced Infrastructure: Ledger Endorsers & ACA-Py Core Plugins
+                        <SettingOutlined style={{ marginRight: 8, color: "var(--primary-color)" }} />
+                        Advanced technical details
                       </span>
                     ),
                     children: (
                       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16, marginTop: 8 }}>
-                        <Card title="Configured Ledger Endorsers" size="small" style={{ borderRadius: 8 }}>
+                        <Card title="Ledgers the issuer agent uses" size="small" style={{ borderRadius: 8 }}>
                           <Table
                             dataSource={serverConfig?.config?.["ledger.ledger_config_list"] || []}
+                            locale={{ emptyText: "The agent didn't report its ledgers" }}
                             columns={[
                               {
                                 title: "Ledger ID",
@@ -1712,35 +1580,16 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
                                 render: (t) => <span className="mono-badge">{t}</span>,
                               },
                               {
-                                title: "Endorser / Ledger",
-                                dataIndex: "endorser_alias",
-                                key: "endorser_alias",
-                                render: (a, r) => (
-                                  <a
-                                    href={r.endorser_url || "http://10.210.13.22:9000/"}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    style={{ fontWeight: 600, color: "inherit" }}
-                                  >
-                                    {a || "CDAC-SSI Ledger"}
-                                  </a>
-                                ),
+                                title: "Writes to it",
+                                dataIndex: "is_write",
+                                key: "is_write",
+                                render: (v) => (v ? <Tag color="blue">Yes</Tag> : <Tag>No</Tag>),
                               },
                               {
-                                title: "Ledger Explorer / DID",
-                                dataIndex: "endorser_did",
-                                key: "endorser_did",
-                                render: (d, r) => (
-                                  <a
-                                    href={r.endorser_url || "http://10.210.13.22:9000/"}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="mono-subtext"
-                                    style={{ color: "#2563EB" }}
-                                  >
-                                    {r.endorser_url || d || "http://10.210.13.22:9000/"}
-                                  </a>
-                                ),
+                                title: "Marked production",
+                                dataIndex: "is_production",
+                                key: "is_production",
+                                render: (v) => (v ? <Tag>Yes</Tag> : <Tag>No</Tag>),
                               },
                             ]}
                             rowKey="id"
@@ -1768,7 +1617,7 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
                           <div style={{ display: "flex", flexDirection: "column", gap: 6, maxHeight: 220, overflow: "auto" }}>
                             {filteredPlugins.map((plug, idx) => (
                               <div key={idx} style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12 }}>
-                                <ApiOutlined style={{ color: "#2563EB" }} />
+                                <ApiOutlined style={{ color: "var(--primary-color)" }} />
                                 <span className="mono-subtext">{plug}</span>
                               </div>
                             ))}
@@ -1783,7 +1632,7 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
 
             {/* Section D: Secret Management Safety Notice */}
             <div style={{ padding: "12px 16px", background: "var(--surface-2)", borderRadius: 8, border: "1px solid var(--border-color)", fontSize: 12, color: "var(--text-secondary)" }}>
-              <LockOutlined style={{ marginRight: 6, color: "#10B981" }} />
+              <LockOutlined style={{ marginRight: 6, color: "var(--success-text)" }} />
               <strong>Cryptographic Security Guarantee:</strong> Private keys, endorser signing seeds, and tenant secrets are safely isolated in server-side enclaves. Sensitive credentials are never exposed in browser state or frontend telemetry.
             </div>
           </>
@@ -1796,9 +1645,9 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
           <div className="content-card animate-in">
             <div className="issuance-subtab-toolbar">
               <div>
-                <h2 className="issuance-subtab-title">System Audit Trail & Governance Activity Records</h2>
+                <h2 className="issuance-subtab-title">Activity log</h2>
                 <p className="issuance-subtab-desc">
-                  Chronological records of administrative decisions, organization onboarding reviews, and tenant configuration changes.
+                  A record of administrator decisions, organization reviews and settings changes, newest first.
                 </p>
                 <div style={{ display: "flex", gap: 8, marginTop: 10, flexWrap: "wrap" }}>
                   {[
@@ -1813,9 +1662,9 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
                       size="small"
                       type={auditCategoryFilter === cat ? "primary" : "default"}
                       onClick={() => setAuditCategoryFilter(cat)}
-                      style={auditCategoryFilter === cat ? { background: "#1B365D", borderColor: "#1B365D" } : {}}
+                      style={auditCategoryFilter === cat ? { background: "var(--primary-dark)", borderColor: "var(--primary-color)" } : {}}
                     >
-                      {cat === "all" ? "ALL CATEGORIES" : cat.toUpperCase()}
+                      {cat === "all" ? "All" : AUDIT_CATEGORY_LABELS[cat] || cat}
                     </Button>
                   ))}
                 </div>
@@ -1823,7 +1672,7 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
 
               <Input
                 prefix={<SearchOutlined style={{ color: "var(--text-muted)" }} />}
-                placeholder="Search audit trail..."
+                placeholder="Search the activity log"
                 value={auditSearch}
                 onChange={(e) => setAuditSearch(e.target.value)}
                 style={{ width: 250 }}
@@ -1853,28 +1702,28 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
                 <div style={{
                   width: 38,
                   height: 38,
-                  borderRadius: 10,
-                  background: selectedRequestForReview?.requested_role === "issuer" ? "#EFF6FF" : selectedRequestForReview?.requested_role === "verifier" ? "#F5F3FF" : "#ECFDF5",
-                  border: `1px solid ${selectedRequestForReview?.requested_role === "issuer" ? "#DBEAFE" : selectedRequestForReview?.requested_role === "verifier" ? "#EDE9FE" : "#D1FAE5"}`,
+                  borderRadius: 8,
+                  background: selectedRequestForReview?.requested_role === "issuer" ? "var(--primary-light)" : selectedRequestForReview?.requested_role === "verifier" ? "var(--primary-light)" : "var(--success-bg)",
+                  border: `1px solid ${selectedRequestForReview?.requested_role === "issuer" ? "var(--primary-light)" : selectedRequestForReview?.requested_role === "verifier" ? "#EDE9FE" : "var(--success-bg)"}`,
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "center",
                   flexShrink: 0,
                 }}>
                   {selectedRequestForReview?.requested_role === "issuer" ? (
-                    <BankOutlined style={{ color: "#2563EB", fontSize: 18 }} />
+                    <BankOutlined style={{ color: "var(--primary-color)", fontSize: 18 }} />
                   ) : selectedRequestForReview?.requested_role === "verifier" ? (
-                    <SafetyCertificateOutlined style={{ color: "#7C3AED", fontSize: 18 }} />
+                    <SafetyCertificateOutlined style={{ color: "var(--primary-color)", fontSize: 18 }} />
                   ) : (
-                    <UserOutlined style={{ color: "#10B981", fontSize: 18 }} />
+                    <UserOutlined style={{ color: "var(--success-text)", fontSize: 18 }} />
                   )}
                 </div>
                 <div>
-                  <div style={{ fontSize: 16, fontWeight: 700, color: "#0F172A", lineHeight: "22px" }}>
+                  <div style={{ fontSize: 16, fontWeight: 700, color: "var(--text-primary)", lineHeight: "22px" }}>
                     Review Agent Registration: {selectedRequestForReview?.contact_name || selectedRequestForReview?.username}
                   </div>
-                  <div style={{ fontSize: 12, color: "#64748B", fontWeight: 400, marginTop: 2 }}>
-                    Account <strong style={{ color: "#2563EB" }}>@{selectedRequestForReview?.username}</strong>
+                  <div style={{ fontSize: 12, color: "var(--text-muted)", fontWeight: 400, marginTop: 2 }}>
+                    Account <strong style={{ color: "var(--primary-color)" }}>@{selectedRequestForReview?.username}</strong>
                   </div>
                 </div>
               </div>
@@ -1902,15 +1751,15 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
               {/* Status Alert Banner */}
               {selectedRequestForReview.state === "pending" ? (
                 <Alert
-                  message="Pending Governance Approval"
-                  description="This agent has submitted registration credentials to join the Aries SSI Network. Review the identity attributes, institutional profile, and requested ledger capabilities below."
+                  message="Waiting for your review"
+                  description="Check the details and what the organization is asking to do, then approve or reject."
                   type="warning"
                   showIcon
                   style={{ borderRadius: 8 }}
                 />
               ) : selectedRequestForReview.state === "approved" ? (
                 <Alert
-                  message="Agent Approved & Active"
+                  message="Approved and active"
                   description={`Approved on ${selectedRequestForReview.updated_at ? new Date(selectedRequestForReview.updated_at).toLocaleDateString() : "Recent Date"}. Sovereign sub-wallet enclave (${selectedRequestForReview.wallet_name || selectedRequestForReview.username + '_subwallet'}) provisioned in ACA-Py multi-tenancy.`}
                   type="success"
                   showIcon
@@ -1918,7 +1767,7 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
                 />
               ) : (
                 <Alert
-                  message="Agent Registration Rejected"
+                  message="Request rejected"
                   description={selectedRequestForReview.state_notes || "Application was rejected during administrative compliance review."}
                   type="error"
                   showIcon
@@ -1929,8 +1778,8 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
               {/* SECTION 1: Agent Account & Identity */}
               <div className="review-detail-card">
                 <div className="review-detail-card-header">
-                  <UserOutlined style={{ color: "#2563EB", fontSize: 14 }} />
-                  <span>Agent Identity & Account Details</span>
+                  <UserOutlined style={{ color: "var(--primary-color)", fontSize: 14 }} />
+                  <span>Account details</span>
                 </div>
                 <Descriptions
                   className="review-descriptions-table"
@@ -1938,13 +1787,13 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
                   column={2}
                   size="small"
                 >
-                  <Descriptions.Item label="Agent Username">
-                    <span style={{ color: "#2563EB", fontWeight: 700, fontSize: 13, background: "#EFF6FF", padding: "2px 8px", borderRadius: 4, border: "1px solid #BFDBFE" }}>
+                  <Descriptions.Item label="Username">
+                    <span style={{ color: "var(--primary-color)", fontWeight: 700, fontSize: 13, background: "var(--primary-light)", padding: "2px 8px", borderRadius: 4, border: "1px solid var(--info-border)" }}>
                       @{selectedRequestForReview.username}
                     </span>
                   </Descriptions.Item>
                   <Descriptions.Item label="Full / Legal Name">
-                    <strong style={{ color: "#0F172A", fontSize: 13 }}>
+                    <strong style={{ color: "var(--text-primary)", fontSize: 13 }}>
                       {selectedRequestForReview.fullName ||
                         (selectedRequestForReview.first_name
                           ? `${selectedRequestForReview.first_name} ${selectedRequestForReview.last_name || ""}`.trim()
@@ -1952,7 +1801,7 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
                     </strong>
                   </Descriptions.Item>
                   <Descriptions.Item label="Email Address">
-                    <span style={{ fontFamily: "monospace", fontSize: 12, color: "#334155" }}>
+                    <span style={{ fontFamily: "var(--font-mono)", fontSize: 12, color: "var(--text-secondary)" }}>
                       {selectedRequestForReview.contact_email || selectedRequestForReview.email}
                     </span>
                   </Descriptions.Item>
@@ -1998,11 +1847,11 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
                       <div style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
                         {selectedRequestForReview.phone ? (
                           <span className="contact-phone-chip">
-                            <PhoneOutlined style={{ color: "#16A34A" }} />
+                            <PhoneOutlined style={{ color: "var(--success-text)" }} />
                             <span>{selectedRequestForReview.phone}</span>
                           </span>
                         ) : (
-                          <span style={{ color: "#94A3B8", fontStyle: "italic", fontSize: 12 }}>
+                          <span style={{ color: "var(--text-muted)", fontStyle: "italic", fontSize: 12 }}>
                             Not specified
                           </span>
                         )}
@@ -2010,7 +1859,7 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
                           <Button
                             type="text"
                             size="small"
-                            icon={selectedRequestForReview.phone ? <EditOutlined style={{ color: "#64748B", fontSize: 12 }} /> : <PlusOutlined style={{ color: "#2563EB", fontSize: 12 }} />}
+                            icon={selectedRequestForReview.phone ? <EditOutlined style={{ color: "var(--text-muted)", fontSize: 12 }} /> : <PlusOutlined style={{ color: "var(--primary-color)", fontSize: 12 }} />}
                             style={{ width: 22, height: 22, padding: 0, display: "inline-flex", alignItems: "center", justifyContent: "center" }}
                             onClick={() => {
                               setCustomPhoneInput(selectedRequestForReview.phone || "");
@@ -2027,7 +1876,7 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
                     </Tag>
                   </Descriptions.Item>
                   <Descriptions.Item label="Submission Date" span={2}>
-                    <span style={{ fontSize: 12, color: "#475569" }}>
+                    <span style={{ fontSize: 12, color: "var(--text-secondary)" }}>
                       {new Date(selectedRequestForReview.created_at).toLocaleString()}
                     </span>
                   </Descriptions.Item>
@@ -2038,7 +1887,7 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
                         <Button
                           type="text"
                           size="small"
-                          icon={<CopyOutlined style={{ fontSize: 12, color: "#64748B" }} />}
+                          icon={<CopyOutlined style={{ fontSize: 12, color: "var(--text-muted)" }} />}
                           onClick={() => {
                             navigator.clipboard.writeText(selectedRequestForReview.reservation_id);
                             message.success("Request ID copied to clipboard");
@@ -2054,17 +1903,17 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
               {/* SECTION 2: Institutional & Domain Profile */}
               <div className="review-detail-card">
                 <div className="review-detail-card-header">
-                  <BankOutlined style={{ color: "#7C3AED", fontSize: 14 }} />
+                  <BankOutlined style={{ color: "var(--primary-color)", fontSize: 14 }} />
                   <span>Institutional & Domain Profile</span>
                 </div>
                 <Descriptions className="review-descriptions-table" bordered column={2} size="small">
                   <Descriptions.Item label="Organization Name" span={2}>
-                    <strong style={{ fontSize: 14, color: "#0F172A" }}>
+                    <strong style={{ fontSize: 14, color: "var(--text-primary)" }}>
                       {selectedRequestForReview.organizationName ||
                         selectedRequestForReview.tenant_name ||
                         (selectedRequestForReview.requested_role === "holder"
-                          ? "Individual / Citizen Holder"
-                          : "Self-Registered Entity")}
+                          ? "Individual"
+                          : "Organization")}
                     </strong>
                   </Descriptions.Item>
                   <Descriptions.Item label="Organization Type">
@@ -2074,30 +1923,30 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
                         : "Participant Organization")}
                   </Descriptions.Item>
                   <Descriptions.Item label="Official Domain">
-                    <code style={{ background: "#F1F5F9", padding: "2px 6px", borderRadius: 4, color: "#334155" }}>
+                    <code style={{ background: "var(--surface-2)", padding: "2px 6px", borderRadius: 4, color: "var(--text-secondary)" }}>
                       {selectedRequestForReview.domain || "N/A"}
                     </code>
                   </Descriptions.Item>
                   <Descriptions.Item label="Accredited Domain / Sector">
                     {selectedRequestForReview.issuerDomain ? (
-                      <Tag color="geekblue" style={{ textTransform: "capitalize", borderRadius: 4 }}>
+                      <Tag style={{ textTransform: "capitalize", borderRadius: 4 }}>
                         {selectedRequestForReview.issuerDomain} Sector
                       </Tag>
                     ) : selectedRequestForReview.verifierDomain ? (
-                      <Tag color="purple" style={{ textTransform: "capitalize", borderRadius: 4 }}>
+                      <Tag style={{ textTransform: "capitalize", borderRadius: 4 }}>
                         {selectedRequestForReview.verifierDomain} Sector
                       </Tag>
                     ) : (
-                      <span>General SSI Credentials</span>
+                      <span>Account</span>
                     )}
                   </Descriptions.Item>
                   <Descriptions.Item label="Geographic Region">
                     {selectedRequestForReview.region || "National / Unrestricted"}
                   </Descriptions.Item>
-                  <Descriptions.Item label="Target Sub-Wallet Enclave" span={2}>
+                  <Descriptions.Item label="Wallet to be created" span={2}>
                     <div className="wallet-enclave-chip">
                       <span>{selectedRequestForReview.wallet_name || `${selectedRequestForReview.username}_subwallet`}</span>
-                      <Tag color="purple" style={{ borderRadius: 4, margin: 0 }}>Aries Multi-Tenancy Enclave</Tag>
+                      <Tag style={{ borderRadius: 4, margin: 0 }}>Own wallet</Tag>
                     </div>
                   </Descriptions.Item>
                 </Descriptions>
@@ -2111,8 +1960,8 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
                 selectedRequestForReview.institution) && (
                 <div className="review-detail-card">
                   <div className="review-detail-card-header">
-                    <IdcardOutlined style={{ color: "#10B981", fontSize: 14 }} />
-                    <span>Citizen / Holder Profile</span>
+                    <IdcardOutlined style={{ color: "var(--success-text)", fontSize: 14 }} />
+                    <span>Personal details</span>
                   </div>
                   <Descriptions className="review-descriptions-table" bordered column={2} size="small">
                     <Descriptions.Item label="Date of Birth">
@@ -2146,8 +1995,8 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
               {/* Warning if email is unverified */}
               {!selectedRequestForReview.emailVerified && (
                 <Alert
-                  message="Email Verification Required Prior to Sub-Wallet Provisioning"
-                  description="This applicant has not completed email verification. Approving this agent requires a verified email address."
+                  message="Email not confirmed yet"
+                  description="This person has not confirmed their email. You can approve them once they do."
                   type="warning"
                   showIcon
                   style={{ borderRadius: 8 }}
@@ -2157,12 +2006,12 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
               {/* SECTION 4: Requested Network Capabilities */}
               <div className="review-detail-card">
                 <div className="review-detail-card-header">
-                  <SafetyCertificateOutlined style={{ color: "#2563EB", fontSize: 14 }} />
-                  <span>Requested Network Capabilities</span>
+                  <SafetyCertificateOutlined style={{ color: "var(--primary-color)", fontSize: 14 }} />
+                  <span>What they ask to do</span>
                 </div>
-                <div style={{ padding: "12px 16px", display: "flex", gap: 8, flexWrap: "wrap", background: "#FFFFFF" }}>
+                <div style={{ padding: "12px 16px", display: "flex", gap: 8, flexWrap: "wrap", background: "var(--surface)" }}>
                   {(selectedRequestForReview.requested_capabilities || [
-                    "Credential Issuance / Verification",
+                    "Issue or verify documents",
                   ]).map((cap, i) => (
                     <Tag
                       key={i}
@@ -2178,20 +2027,20 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
 
               {/* SECTION 5: Governance Notes */}
               {selectedRequestForReview.state_notes && (
-                <div style={{ padding: "10px 16px", background: "#F8FAFC", borderRadius: 8, fontSize: 12, border: "1px solid #E2E8F0", color: "#475569" }}>
-                  <strong style={{ color: "#1E293B" }}>Governance Notes:</strong> {selectedRequestForReview.state_notes}
+                <div style={{ padding: "10px 16px", background: "var(--surface-hover)", borderRadius: 8, fontSize: 12, border: "1px solid var(--border-color)", color: "var(--text-secondary)" }}>
+                  <strong style={{ color: "var(--text-primary)" }}>Notes:</strong> {selectedRequestForReview.state_notes}
                 </div>
               )}
 
               {/* Rejection reason input if prompted */}
               {showRejectInput && (
-                <div style={{ padding: 14, background: "#FEF2F2", borderRadius: 8, border: "1px solid #FCA5A5" }}>
-                  <div style={{ fontSize: 13, fontWeight: 600, color: "#991B1B", marginBottom: 6 }}>
-                    Reason for Rejection (Recorded in Audit Trail)
+                <div style={{ padding: 14, background: "var(--danger-bg)", borderRadius: 8, border: "1px solid var(--danger-border)" }}>
+                  <div style={{ fontSize: 13, fontWeight: 600, color: "var(--danger-text)", marginBottom: 6 }}>
+                    Reason for rejecting (saved in the activity log)
                   </div>
                   <TextArea
                     rows={2}
-                    placeholder="Enter reason for rejecting this agent registration..."
+                    placeholder="Why are you rejecting this request?"
                     value={rejectionReasonInput}
                     onChange={(e) => setRejectionReasonInput(e.target.value)}
                   />
@@ -2220,7 +2069,7 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
                   alignItems: "center",
                   marginTop: 10,
                   paddingTop: 12,
-                  borderTop: "1px solid var(--border-color, #E2E8F0)",
+                  borderTop: "1px solid var(--border-color, var(--border-color))",
                 }}
               >
                 <Button
@@ -2243,14 +2092,14 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
                       onClick={() => setShowRejectInput((prev) => !prev)}
                       disabled={reviewActionProcessing}
                     >
-                      Reject Request
+                      Reject
                     </Button>
 
                     <Popconfirm
-                      title="Approve agent registration?"
-                      description={`This will authorize @${selectedRequestForReview.username} and provision a dedicated sovereign sub-wallet enclave (${selectedRequestForReview.wallet_name || selectedRequestForReview.username + '_subwallet'}) on the Aries network.`}
+                      title="Approve this request?"
+                      description={`This approves @${selectedRequestForReview.username} and sets up their account and wallet.`}
                       onConfirm={() => handleApproveRequest(selectedRequestForReview)}
-                      okText="Approve & Provision"
+                      okText="Approve"
                       okType="primary"
                       cancelText="Cancel"
                     >
@@ -2258,7 +2107,7 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
                         type="primary"
                         icon={<CheckOutlined />}
                         loading={reviewActionProcessing}
-                        style={{ background: "#10B981", borderColor: "#10B981", fontWeight: 600 }}
+                        style={{ background: "var(--success-color)", borderColor: "var(--success-color)", fontWeight: 600 }}
                       >
                         Approve Request
                       </Button>
@@ -2284,94 +2133,12 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
         </Modal>
 
         {/* ========================================================= */}
-        {/* MODAL: CONTEXTUAL ONBOARDING WORKFLOW GUIDE               */}
-        {/* ========================================================= */}
-        <Modal
-          title={
-            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <InfoCircleOutlined style={{ color: "#2563EB" }} />
-              <span>How Organization Onboarding & Governance Works</span>
-            </div>
-          }
-          open={isGuideModalOpen}
-          onCancel={() => setIsGuideModalOpen(false)}
-          maskClosable={true}
-          keyboard={true}
-          width={720}
-          footer={[
-            <Button key="close" onClick={() => setIsGuideModalOpen(false)}>
-              Close
-            </Button>,
-            <Button key="got-it" type="primary" onClick={() => setIsGuideModalOpen(false)} style={{ background: "#1B365D", borderColor: "#1B365D" }}>
-              Got It
-            </Button>,
-          ]}
-          destroyOnHidden
-        >
-          <div style={{ display: "flex", flexDirection: "column", gap: 14, marginTop: 12 }}>
-            <p style={{ fontSize: 13, color: "var(--text-secondary)", margin: 0 }}>
-              The SSI Network Governance Innkeeper oversees the lifecycle of organizations applying to issue or verify credentials:
-            </p>
-
-            <div className="guide-step-row">
-              <div className="guide-step-badge">1</div>
-              <div>
-                <strong style={{ color: "var(--text-primary)" }}>Organization Submits Onboarding Request</strong>
-                <p style={{ margin: "2px 0 0", fontSize: 12, color: "var(--text-secondary)" }}>
-                  An enterprise applies through the onboarding portal with official business identity, contact person, and requested roles (Issuer, Verifier, or both).
-                </p>
-              </div>
-            </div>
-
-            <div className="guide-step-row">
-              <div className="guide-step-badge">2</div>
-              <div>
-                <strong style={{ color: "var(--text-primary)" }}>Governance Review by Administrator</strong>
-                <p style={{ margin: "2px 0 0", fontSize: 12, color: "var(--text-secondary)" }}>
-                  Administrator reviews domain validity, contact email, and requested capabilities in the Organization Requests queue.
-                </p>
-              </div>
-            </div>
-
-            <div className="guide-step-row">
-              <div className="guide-step-badge">3</div>
-              <div>
-                <strong style={{ color: "var(--text-primary)" }}>Approval & Tenant Enclave Provisioning</strong>
-                <p style={{ margin: "2px 0 0", fontSize: 12, color: "var(--text-secondary)" }}>
-                  When approved, a dedicated multi-tenant wallet enclave, isolated database partition, and secure API keys are provisioned in ACA-Py.
-                </p>
-              </div>
-            </div>
-
-            <div className="guide-step-row">
-              <div className="guide-step-badge">4</div>
-              <div>
-                <strong style={{ color: "var(--text-primary)" }}>Ledger Capability & Endorsement</strong>
-                <p style={{ margin: "2px 0 0", fontSize: 12, color: "var(--text-secondary)" }}>
-                  Issuer tenants are granted ledger publication authority to anchor schema definitions and public DIDs onto the CDAC-SSI Ledger (http://10.210.13.22:9000/).
-                </p>
-              </div>
-            </div>
-
-            <div className="guide-step-row">
-              <div className="guide-step-badge">5</div>
-              <div>
-                <strong style={{ color: "var(--text-primary)" }}>Continuous Audit Logging</strong>
-                <p style={{ margin: "2px 0 0", fontSize: 12, color: "var(--text-secondary)" }}>
-                  All approval decisions, account modifications, and tenant capability changes are captured in the immutable audit trail.
-                </p>
-              </div>
-            </div>
-          </div>
-        </Modal>
-
-        {/* ========================================================= */}
         {/* MODAL: CONFIGURE TENANT PERMISSIONS                       */}
         {/* ========================================================= */}
         <Modal
           title={
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <SettingOutlined style={{ color: "#2563EB" }} />
+              <SettingOutlined style={{ color: "var(--primary-color)" }} />
               <span>Configure Tenant: {selectedTenantForConfig?.tenant_name}</span>
             </div>
           }
@@ -2390,34 +2157,34 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
           >
             <Form.Item
               name="canBecomeIssuer"
-              label="Issuer Authority"
+              label="Can issue documents"
               valuePropName="checked"
-              extra="Allows this tenant to register schemas and publish credential definitions to the ledger."
+              extra="Lets this organization create document templates and issue documents."
             >
               <Switch checkedChildren="Enabled" unCheckedChildren="Disabled" />
             </Form.Item>
 
             <Form.Item
               name="enable_ledger_switch"
-              label="Multi-Ledger Switching"
+              label="Can switch networks"
               valuePropName="checked"
-              extra="Allows switching between multiple endorser ledgers."
+              extra="Lets this organization use more than one network."
             >
               <Switch checkedChildren="Enabled" unCheckedChildren="Disabled" />
             </Form.Item>
 
             <div style={{ padding: 12, background: "var(--surface-2)", borderRadius: 8, marginBottom: 20 }}>
               <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>
-                <div><strong>Tenant ID:</strong> <code>{selectedTenantForConfig?.tenant_id}</code></div>
+                <div><strong>Account reference:</strong> <code>{selectedTenantForConfig?.tenant_id}</code></div>
                 <div><strong>Wallet ID:</strong> <code>{selectedTenantForConfig?.wallet_id}</code></div>
-                <div><strong>API Key Status:</strong> <Tag color="green">Configured & Masked</Tag></div>
+                <div><strong>Access key:</strong> <Tag color="green">Set and hidden</Tag></div>
               </div>
             </div>
 
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
               <Popconfirm
-                title="De-provision tenant?"
-                description="This will remove the tenant enclave from the active network directory."
+                title="Remove this organization?"
+                description="Its account is removed from the active list."
                 onConfirm={() => {
                   handleDeleteTenant(selectedTenantForConfig?.tenant_id);
                   setIsTenantModalOpen(false);
@@ -2433,7 +2200,7 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
 
               <Space>
                 <Button onClick={() => setIsTenantModalOpen(false)}>Cancel</Button>
-                <Button type="primary" htmlType="submit" style={{ background: "#1B365D", borderColor: "#1B365D" }}>
+                <Button type="primary" htmlType="submit" style={{ background: "var(--primary-dark)", borderColor: "var(--primary-color)" }}>
                   Save Configuration
                 </Button>
               </Space>
@@ -2447,7 +2214,7 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
         <Modal
           title={
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <UsergroupAddOutlined style={{ color: "#2563EB" }} />
+              <UsergroupAddOutlined style={{ color: "var(--primary-color)" }} />
               <span>User Account Details</span>
             </div>
           }
@@ -2463,15 +2230,15 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
               <Popconfirm
                 key="approve"
                 title="Approve user registration?"
-                description="This will verify email requirement and provision a dedicated tenant wallet on the ledger."
+                description="This confirms their email and sets up their account and wallet."
                 onConfirm={async () => {
                   await handleUpdateUserStatus(selectedUserForView.id, "active", selectedUserForView);
                   setSelectedUserForView(null);
                 }}
-                okText="Approve & Provision"
+                okText="Approve"
                 cancelText="Cancel"
               >
-                <Button type="primary" style={{ background: "#10B981", borderColor: "#10B981" }}>
+                <Button type="primary" style={{ background: "var(--success-color)", borderColor: "var(--success-color)" }}>
                   Approve Registration
                 </Button>
               </Popconfirm>
@@ -2543,119 +2310,13 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
         </Modal>
 
         {/* ========================================================= */}
-        {/* MODAL: REGISTER USER                                      */}
-        {/* ========================================================= */}
-        <Modal
-          title="Register New User Account"
-          open={isUserModalOpen}
-          onCancel={() => setIsUserModalOpen(false)}
-          maskClosable={true}
-          keyboard={true}
-          footer={null}
-          destroyOnHidden
-        >
-          <div style={{ marginBottom: 14, padding: "8px 12px", background: "#f0f9ff", borderRadius: 8, fontSize: 12, color: "#0369a1" }}>
-            Upon registration, an OTP will be dispatched for email identity verification.
-          </div>
-          <Form
-            form={userForm}
-            layout="vertical"
-            onFinish={handleCreateUser}
-            initialValues={{ role: "issuer", status: "active", password: "Password123!@#" }}
-            style={{ marginTop: 8 }}
-          >
-            <Form.Item
-              name="username"
-              label="Username"
-              hasFeedback
-              validateTrigger="onChange"
-              validateDebounce={450}
-              rules={[
-                { required: true, message: "Enter username" },
-                {
-                  pattern: /^[a-zA-Z0-9_-]{3,50}$/,
-                  message: "Use 3-50 letters, numbers, underscores, or hyphens",
-                },
-                {
-                  validator: async (_, value) => {
-                    const username = (value || "").trim();
-                    if (!username || !/^[a-zA-Z0-9_-]{3,50}$/.test(username)) {
-                      return;
-                    }
-
-                    let res;
-                    try {
-                      res = await authService.checkUsername(username);
-                    } catch {
-                      // Network failure: don't block submission; backend still enforces uniqueness.
-                      return;
-                    }
-
-                    const available =
-                      typeof res?.available === "boolean"
-                        ? res.available
-                        : typeof res?.data?.available === "boolean"
-                        ? res.data.available
-                        : null;
-
-                    if (available === false) {
-                      throw new Error(
-                        res?.message || res?.data?.message || "Username is already taken"
-                      );
-                    }
-                  },
-                },
-              ]}
-            >
-              <Input placeholder="e.g. rahul11_issuer" />
-            </Form.Item>
-            <Form.Item
-              name="email"
-              label="Official Email"
-              rules={[{ required: true, type: "email", message: "Enter valid email" }]}
-            >
-              <Input placeholder="e.g. rahul@gmail.com" />
-            </Form.Item>
-            <Form.Item
-              name="password"
-              label="Initial Password"
-              rules={[{ required: true, message: "Enter password" }]}
-            >
-              <Input.Password placeholder="Password123!@#" />
-            </Form.Item>
-            <Form.Item name="contact_name" label="Full Name">
-              <Input placeholder="e.g. Rahul Batham" />
-            </Form.Item>
-            <Form.Item name="organization" label="Organization">
-              <Input placeholder="e.g. Delhi Technological University" />
-            </Form.Item>
-            <Form.Item name="role" label="System Role" rules={[{ required: true }]}>
-              <Select
-                options={[
-                  { value: "issuer", label: "Issuer (Credential Authority)" },
-                  { value: "holder", label: "Holder (Digital Wallet Owner)" },
-                  { value: "verifier", label: "Verifier (Proof Validator)" },
-                  { value: "admin", label: "Admin (Platform Governance)" },
-                ]}
-              />
-            </Form.Item>
-            <div style={{ display: "flex", justifyContent: "flex-end", gap: 10, marginTop: 24 }}>
-              <Button onClick={() => setIsUserModalOpen(false)}>Cancel</Button>
-              <Button type="primary" htmlType="submit" style={{ background: "#1B365D", borderColor: "#1B365D" }}>
-                Register Account & Send OTP
-              </Button>
-            </div>
-          </Form>
-        </Modal>
-
-        {/* ========================================================= */}
         {/* MODAL: AUDIT LOG DETAILS                                  */}
         {/* ========================================================= */}
         <Modal
           title={
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <AuditOutlined style={{ color: "#2563EB" }} />
-              <span>Audit Event Record</span>
+              <AuditOutlined style={{ color: "var(--primary-color)" }} />
+              <span>Activity details</span>
             </div>
           }
           open={!!selectedAuditLog}
@@ -2674,16 +2335,16 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
               <Descriptions.Item label="Record ID">
                 <span className="mono-badge">{selectedAuditLog.id}</span>
               </Descriptions.Item>
-              <Descriptions.Item label="Event Action">
+              <Descriptions.Item label="What happened">
                 <strong>{selectedAuditLog.event}</strong>
               </Descriptions.Item>
               <Descriptions.Item label="Category">
-                <Tag color="blue">{selectedAuditLog.category || "Governance"}</Tag>
+                <Tag color="blue">{AUDIT_CATEGORY_LABELS[selectedAuditLog.category] || selectedAuditLog.category || "Administration"}</Tag>
               </Descriptions.Item>
               <Descriptions.Item label="Initiating Actor">
                 <span className="mono-subtext">{selectedAuditLog.user}</span>
               </Descriptions.Item>
-              <Descriptions.Item label="Target Entity">
+              <Descriptions.Item label="Affected">
                 {selectedAuditLog.target || "System Network"}
               </Descriptions.Item>
               <Descriptions.Item label="Event Description">

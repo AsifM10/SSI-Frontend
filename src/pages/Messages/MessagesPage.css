@@ -1,29 +1,109 @@
 .messages-page-layout {
+  position: relative;
   display: flex;
   height: calc(100vh - 110px);
   height: calc(100dvh - 110px);
-  background: #ffffff;
+  background: var(--surface);
   border-radius: 8px;
   overflow: hidden;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+  box-shadow: none;
   margin: 16px;
 }
 
 .messages-connections-sidebar {
   width: 300px;
   min-width: 0;
-  flex-shrink: 1;
-  border-right: 1px solid #e2e8f0;
+  flex-shrink: 0;
+  border-right: 1px solid var(--border-color);
   display: flex;
   flex-direction: column;
+  background: var(--surface);
+  overflow: hidden;
+  transition: width var(--dur, 200ms) var(--ease-out, ease-out), border-color var(--dur, 200ms);
+}
+
+/* Collapsed beside the chat on wide screens */
+.messages-page-layout.sidebar-closed .messages-connections-sidebar {
+  width: 0;
+  border-right-color: transparent;
+}
+
+/* Keep the list's content at full width while the panel slides, so it does not reflow */
+.messages-sidebar-header,
+.messages-connections-list {
+  min-width: 300px;
+}
+
+.messages-sidebar-backdrop {
+  display: none;
+}
+
+.messages-sidebar-toggle {
+  flex-shrink: 0;
+  margin-right: 8px;
+}
+
+.messages-empty-chat {
+  position: relative;
+}
+
+.messages-sidebar-toggle-floating {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+}
+
+/* Phones: the list slides over the chat */
+@media (max-width: 767px) {
+  .messages-page-layout {
+    margin: 8px;
+  }
+
+  .messages-connections-sidebar,
+  .messages-page-layout.sidebar-closed .messages-connections-sidebar {
+    position: absolute;
+    inset: 0 auto 0 0;
+    z-index: 3;
+    width: min(300px, 85%);
+    border-right: 1px solid var(--border-color);
+    transform: translateX(0);
+    transition: transform var(--dur, 200ms) var(--ease-out, ease-out);
+  }
+
+  .messages-page-layout.sidebar-closed .messages-connections-sidebar {
+    transform: translateX(-100%);
+  }
+
+  .messages-sidebar-header,
+  .messages-connections-list {
+    min-width: 0;
+  }
+
+  .messages-page-layout.sidebar-open .messages-sidebar-backdrop {
+    display: block;
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    background: rgba(10, 20, 36, 0.35);
+  }
+
+  .messages-bubble-container {
+    max-width: 85%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .messages-connections-sidebar {
+    transition: none;
+  }
 }
 
 .messages-sidebar-header {
   padding: 16px;
-  border-bottom: 1px solid #e2e8f0;
+  border-bottom: 1px solid var(--border-color);
   font-weight: 700;
   font-size: 16px;
-  color: #1e293b;
+  color: var(--text-primary);
 }
 
 .messages-connections-list {
@@ -33,7 +113,7 @@
 
 .messages-connection-item {
   padding: 12px 16px;
-  border-bottom: 1px solid #f1f5f9;
+  border-bottom: 1px solid var(--border-color);
   cursor: pointer;
   display: flex;
   align-items: center;
@@ -42,12 +122,12 @@
 }
 
 .messages-connection-item:hover {
-  background: #f8fafc;
+  background: var(--surface-hover);
 }
 
 .messages-connection-item.active {
-  background: #eff6ff;
-  border-left: 3px solid #3b82f6;
+  background: var(--primary-light);
+
 }
 
 .messages-connection-info {
@@ -58,7 +138,7 @@
 .messages-connection-name {
   font-weight: 600;
   font-size: 14px;
-  color: #1e293b;
+  color: var(--text-primary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -66,27 +146,33 @@
 
 .messages-connection-state {
   font-size: 12px;
-  color: #64748b;
+  color: var(--text-muted);
 }
 
 .messages-chat-area {
   flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
 }
 
 .messages-chat-header {
-  padding: 16px 20px;
-  border-bottom: 1px solid #e2e8f0;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border-color);
   display: flex;
   justify-content: space-between;
   align-items: center;
 }
 
 .messages-chat-header-title {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-weight: 700;
   font-size: 16px;
-  color: #1e293b;
+  color: var(--text-primary);
 }
 
 .messages-chat-history {
@@ -96,7 +182,13 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
-  background: #f8fafc;
+  background: var(--surface-hover);
+}
+
+/* Chat order: a short conversation sits at the bottom, next to the reply box. Once it is taller
+   than the panel the auto margin is 0 and the list scrolls as usual. */
+.messages-chat-history > :first-child {
+  margin-top: auto;
 }
 
 .messages-bubble-container {
@@ -115,28 +207,28 @@
 
 .messages-bubble {
   padding: 10px 14px;
-  border-radius: 12px;
+  border-radius: 8px;
   font-size: 14px;
   line-height: 1.4;
   word-break: break-word;
 }
 
 .messages-bubble.incoming {
-  background: #ffffff;
-  color: #1e293b;
-  border: 1px solid #e2e8f0;
+  background: var(--surface);
+  color: var(--text-primary);
+  border: 1px solid var(--border-color);
   border-bottom-left-radius: 2px;
 }
 
 .messages-bubble.outgoing {
-  background: #2563eb;
+  background: var(--primary-color);
   color: #ffffff;
   border-bottom-right-radius: 2px;
 }
 
 .messages-bubble-meta {
   font-size: 11px;
-  color: #94a3b8;
+  color: var(--text-muted);
   margin-top: 4px;
   display: flex;
   justify-content: space-between;
@@ -146,10 +238,10 @@
 
 .messages-chat-input-area {
   padding: 16px;
-  border-top: 1px solid #e2e8f0;
+  border-top: 1px solid var(--border-color);
   display: flex;
   gap: 10px;
-  background: #ffffff;
+  background: var(--surface);
 }
 
 .messages-empty-chat {

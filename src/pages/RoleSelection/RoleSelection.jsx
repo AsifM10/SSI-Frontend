@@ -10,7 +10,6 @@ import {
   MoonOutlined,
   ArrowLeftOutlined,
   ArrowRightOutlined,
-  LockOutlined,
   CheckCircleOutlined,
   BankOutlined,
   UserAddOutlined,
@@ -35,7 +34,6 @@ const RoleSelection = () => {
       badge: "Authority",
       desc: "Define cryptographic schemas, register credential definitions, and issue tamper-proof verifiable credentials.",
       icon: <AuditOutlined />,
-      gradient: "linear-gradient(135deg, #4F46E5, #06B6D4)",
       features: ["Schema Registry (W3C)", "DID Management", "Batch Credential Issuance"],
     },
     {
@@ -44,7 +42,6 @@ const RoleSelection = () => {
       badge: "Digital Wallet",
       desc: "Secure self-sovereign wallet to store verifiable credentials, accept offers, and generate selective disclosures.",
       icon: <WalletOutlined />,
-      gradient: "linear-gradient(135deg, #06B6D4, #10B981)",
       features: ["Decentralized Wallet", "Zero-Knowledge Presentations", "Peer Connections"],
     },
     {
@@ -53,7 +50,6 @@ const RoleSelection = () => {
       badge: "Validation Hub",
       desc: "Verify cryptographic presentations against decentralized ledger schemas with zero sensitive data leakage.",
       icon: <SafetyCertificateOutlined />,
-      gradient: "linear-gradient(135deg, #F59E0B, #FB923C)",
       features: ["ZKP Verification", "Policy-Based Proofs", "Cryptographic Audit Trail"],
     },
     {
@@ -62,7 +58,6 @@ const RoleSelection = () => {
       badge: "Operator",
       desc: "Manage decentralized identity ledger nodes, configure consensus policies, and inspect security telemetry.",
       icon: <SettingOutlined />,
-      gradient: "linear-gradient(135deg, #8B5CF6, #6366F1)",
       features: ["Node Health Telemetry", "RBAC User Governance", "Immutable Audit Logs"],
     },
   ];
@@ -76,19 +71,17 @@ const RoleSelection = () => {
         <button
           className="btn-icon"
           onClick={toggleTheme}
-          title={dark ? "Switch to Light Mode" : "Switch to Dark Mode"}
+          title={dark ? "Switch to light mode" : "Switch to dark mode"}
+          aria-label={dark ? "Switch to light mode" : "Switch to dark mode"}
         >
           {dark ? <SunOutlined /> : <MoonOutlined />}
         </button>
       </div>
 
       <div className="role-header">
-        <span className="tag tag-primary" style={{ marginBottom: 12 }}>
-          <LockOutlined /> AUTHENTICATED ACCESS REQUIRED
-        </span>
-        <h1>Select Agent Portal</h1>
+        <h1>Choose your portal</h1>
         <p>
-          Each agent portal is cryptographically segregated. Select an operational role below to sign in with that role's credentials.
+          Each role has its own portal and its own account. Pick the one you want to sign in to.
         </p>
       </div>
 
@@ -99,10 +92,8 @@ const RoleSelection = () => {
             className="role-select-card"
             onClick={() => handleSelectRole(item.role)}
           >
-            <div className="card-accent-rail" style={{ background: item.gradient }} />
-            
             <div className="role-card-header">
-              <div className="role-icon-box" style={{ background: item.gradient }}>
+              <div className="role-icon-box">
                 {item.icon}
               </div>
               <span className="card-badge">{item.badge}</span>
@@ -131,7 +122,7 @@ const RoleSelection = () => {
                   handleSelectRole(item.role);
                 }}
               >
-                Sign In to {item.title} <ArrowRightOutlined />
+                Sign in to {item.title} <ArrowRightOutlined />
               </button>
               {item.role !== "admin" && (
                 <button
@@ -156,16 +147,16 @@ const RoleSelection = () => {
         <button
           className="btn btn-outline"
           onClick={() => navigate("/register")}
-          style={{ borderRadius: 10, padding: "10px 20px", fontWeight: 600 }}
+          style={{ borderRadius: 8, padding: "10px 20px", fontWeight: 600 }}
         >
-          <UserAddOutlined style={{ marginRight: 6 }} /> Register New Agent Account
+          <UserAddOutlined style={{ marginRight: 6 }} /> Register a new account
         </button>
         <button
           className="btn btn-outline"
           onClick={() => navigate("/check-status")}
-          style={{ borderRadius: 10, padding: "10px 20px" }}
+          style={{ borderRadius: 8, padding: "10px 20px" }}
         >
-          <BankOutlined style={{ marginRight: 6 }} /> Organization Onboarding? Check Reservation Status
+          <BankOutlined style={{ marginRight: 6 }} /> Check an organisation's registration status
         </button>
       </div>
     </div>

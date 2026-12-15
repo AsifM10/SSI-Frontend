@@ -170,7 +170,7 @@ export default function EmailOtpModal({
 
       {/* OTP Input Field */}
       <div className="otp-input-container">
-        <label style={{ fontSize: 13, fontWeight: 600, color: "#1e293b", marginBottom: 12 }}>
+        <label style={{ fontSize: 13, fontWeight: 600, color: "var(--text-primary)", marginBottom: 12 }}>
           Enter 6-Digit OTP:
         </label>
         <Input
@@ -200,8 +200,8 @@ export default function EmailOtpModal({
           icon={<SafetyCertificateOutlined />}
           onClick={handleVerify}
           style={{
-            background: "#2563EB",
-            borderColor: "#2563EB",
+            background: "var(--primary-color)",
+            borderColor: "var(--primary-color)",
             fontWeight: 600,
             borderRadius: 8,
             height: 44,
@@ -231,7 +231,7 @@ export default function EmailOtpModal({
           )}
         </div>
 
-        <Button type="text" size="small" onClick={onClose} style={{ color: "#64748b" }}>
+        <Button type="text" size="small" onClick={onClose} style={{ color: "var(--text-muted)" }}>
           Close
         </Button>
       </div>

@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Table,
@@ -33,12 +33,35 @@ import {
   CopyOutlined,
   ExclamationCircleOutlined,
 } from "@ant-design/icons";
+import StatusTag from "../../components/status/StatusTag";
+import ActionButton from "../../components/ActionButton/ActionButton";
 import DashboardLayout from "../../layouts/DashboardLayout/DashboardLayout";
 import StatCard from "../../components/cards/StatCard/StatCard";
 import ConnectionModal from "../../components/modals/ConnectionModal/ConnectionModal";
 import CredentialDetailsModal from "../../components/modals/CredentialDetailsModal/CredentialDetailsModal";
+import CredentialLocations from "../../components/CredentialLocations/CredentialLocations";
+import { describeApiError } from "../../utils/apiErrors";
 import { holderService, deduplicateCredentials, getCleanClaimTags } from "../../services/apiClient";
+import { websocketClient } from "../../services/websocket";
 import "./HolderDashboard.css";
+import { pageTitle, PORTAL_NAMES, roleLabel } from "../../copy/terms";
+
+const OFFER_STATUS = {
+  action_needed: { label: "Offer received", tone: "warn" },
+  store: { label: "Ready to save", tone: "info" },
+  waiting: { label: "Waiting for the organization", tone: "warn" },
+  completed: { label: "Completed", tone: "ok" },
+  declined: { label: "Declined or cancelled", tone: "bad" },
+};
+
+const PROOF_STATUS = {
+  action_needed: { label: "Needs your answer", tone: "warn" },
+  sent: { label: "Shared, waiting for a reply", tone: "info" },
+  completed: { label: "Completed", tone: "ok" },
+  not_accepted: { label: "Not accepted", tone: "bad" },
+  declined: { label: "Declined or cancelled", tone: "bad" },
+  pending: { label: "In progress", tone: "info" },
+};
 
 const { Option } = Select;
 
@@ -113,8 +136,8 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
   // Forms
   const [shareProofForm] = Form.useForm();
 
-  const loadData = async () => {
-    setLoading(true);
+  const loadData = async ({ silent = false } = {}) => {
+    if (!silent) setLoading(true);
     try {
       const [credRes, connRes, offerRes, proofRes, didRes] = await Promise.all([
         holderService.getCredentials(),
@@ -135,7 +158,7 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
         setHolderDid(didRes.did);
       }
     } catch {
-      message.error("Failed to load holder wallet data");
+      message.error("Your documents could not be loaded. Try again in a moment.");
     } finally {
       setLoading(false);
     }
@@ -144,6 +167,28 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
   useEffect(() => {
     loadData();
   }, []);
+
+  // Offers and proof requests change on the other side: reload on live events, and poll
+  // slowly while something is still open in case the live connection drops
+  const loadDataRef = useRef(null);
+  useEffect(() => {
+    loadDataRef.current = loadData;
+  });
+  useEffect(
+    () =>
+      websocketClient.on("refresh", ({ kinds = [] } = {}) => {
+        if (kinds.some((k) => ["credential", "proof", "connection"].includes(k))) loadDataRef.current?.({ silent: true });
+      }),
+    []
+  );
+  const hasOpenExchanges =
+    proofRequests.some((p) => ["action_needed", "sent", "pending"].includes(p.status)) ||
+    offers.some((o) => ["action_needed", "store", "waiting"].includes(o.status));
+  useEffect(() => {
+    if (!hasOpenExchanges) return undefined;
+    const timer = setInterval(() => loadDataRef.current?.({ silent: true }), 15000);
+    return () => clearInterval(timer);
+  }, [hasOpenExchanges]);
 
   // When opening Proof Request review modal, pick the best matching credential
   useEffect(() => {
@@ -196,7 +241,7 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
     try {
       const res = await holderService.acceptOffer(offerId);
       if (res?.success || res?.state || res?.data || res?.cred_ex_id) {
-        message.success("Credential offer accepted! Storing into wallet enclave...");
+        message.success("Accepted. The document is being added to your wallet.");
         if (selectedOfferForReview?.id === offerId) {
           setSelectedOfferForReview(null);
         }
@@ -205,10 +250,10 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
           await loadData();
         }, 1500);
       } else {
-        message.error(res?.message || "Failed to accept offer");
+        message.error(res?.message || "The document could not be accepted");
       }
     } catch (err) {
-      message.error(err?.message || "Failed to accept offer");
+      message.error(describeApiError(err, "The document could not be accepted"));
     }
   };
 
@@ -216,13 +261,13 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
   const handleDeclineOffer = async (offerId) => {
     try {
       await holderService.declineOffer(offerId);
-      message.info("Credential offer declined");
+      message.info("Document offer declined");
       if (selectedOfferForReview?.id === offerId) {
         setSelectedOfferForReview(null);
       }
       loadData();
-    } catch {
-      message.error("Failed to decline offer");
+    } catch (err) {
+      message.error(describeApiError(err, "The offer could not be declined"));
     }
   };
 
@@ -230,13 +275,13 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
   const handleRemoveCredential = async (credId) => {
     try {
       await holderService.deleteCredential(credId);
-      message.success("Credential removed from wallet");
+      message.success("Document removed from your wallet");
       if (selectedCredentialForView?.id === credId) {
         setSelectedCredentialForView(null);
       }
       loadData();
-    } catch {
-      message.error("Failed to remove credential from wallet");
+    } catch (err) {
+      message.error(describeApiError(err, "The document could not be removed"));
     }
   };
 
@@ -244,7 +289,7 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
   const handlePresentProof = async () => {
     if (!selectedProofForReview) return;
     if (!selectedCredentialIdForProof) {
-      message.warning("Please select a wallet credential to satisfy this request");
+      message.warning("Choose which of your documents to share");
       return;
     }
     try {
@@ -261,15 +306,15 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
       );
       if (res?.success) {
         message.success(
-          `Proof presentation shared successfully with ${selectedProofForReview.verifierName || "verifier"}!`
+          `Your information was shared with ${selectedProofForReview.verifierName || "the organization"}`
         );
         setSelectedProofForReview(null);
         loadData();
       } else {
-        message.error(res?.message || "Failed to submit presentation");
+        message.error(res?.message || "Your information could not be shared");
       }
     } catch (err) {
-      message.error(err?.message || "Failed to submit presentation");
+      message.error(describeApiError(err, "Your information could not be shared"));
     }
   };
 
@@ -279,11 +324,11 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
       if (holderService.declineProofRequest) {
         await holderService.declineProofRequest(requestId, "Holder declined to share requested claims");
       }
-      message.info("Proof request declined");
+      message.info("Verification request declined");
       setSelectedProofForReview(null);
       loadData();
-    } catch {
-      message.error("Failed to decline proof request");
+    } catch (err) {
+      message.error(describeApiError(err, "The request could not be declined"));
     }
   };
 
@@ -293,16 +338,16 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
       const res = await holderService.sharePresentation({
         connectionId: values.connectionId,
         credentialId: values.credentialId,
-        comment: values.comment || "Ad-hoc proof presentation",
+        comment: values.comment || "Shared information",
       });
       if (res?.success) {
-        message.success("Proof presentation shared with peer!");
+        message.success("Your information was shared");
         setIsShareProofModalOpen(false);
         shareProofForm.resetFields();
         loadData();
       }
     } catch {
-      message.error("Failed to share proof presentation");
+      message.error("Your information could not be shared");
     }
   };
 
@@ -317,30 +362,30 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
 
   const handleCopyDID = () => {
     navigator.clipboard?.writeText(holderDid);
-    message.success("Holder DID copied to clipboard!");
+    message.success("Digital identity address copied");
   };
 
   const didBadgeAction = (
     <div
       onClick={handleCopyDID}
-      title="Click to copy Holder DID"
+      title="Your digital identity address. Click to copy it."
       style={{
         display: "inline-flex",
         alignItems: "center",
         gap: 6,
-        background: "#EFF6FF",
-        border: "1px solid #DBEAFE",
-        color: "#1D4ED8",
+        background: "var(--primary-light)",
+        border: "1px solid var(--info-border)",
+        color: "var(--primary-color)",
         padding: "4px 12px",
-        borderRadius: 20,
+        borderRadius: 8,
         fontSize: 12,
         fontWeight: 600,
         cursor: "pointer",
         transition: "all 0.2s ease",
       }}
     >
-      <SafetyCertificateOutlined style={{ color: "#2563EB" }} />
-      <span>DID: {holderDid.slice(0, 16)}...</span>
+      <SafetyCertificateOutlined style={{ color: "var(--primary-color)" }} />
+      <span>ID address: {holderDid.slice(0, 16)}...</span>
       <CopyOutlined style={{ fontSize: 11, opacity: 0.8 }} />
     </div>
   );
@@ -348,29 +393,29 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
   // Offer Columns for Table
   const offerColumns = [
     {
-      title: "Credential Type",
+      title: "Document",
       dataIndex: "credentialDefinition",
       key: "credentialDefinition",
       width: 220,
       render: (d, r) => (
         <strong style={{ color: "var(--text-primary)" }}>
-          {d || r.schemaName || r.schema_name || r.comment || "Verifiable Credential"}
+          {d || r.schemaName || r.schema_name || r.comment || "Digital document"}
         </strong>
       ),
     },
     {
-      title: "Issuer Authority",
+      title: "Issued by",
       dataIndex: "senderName",
       key: "senderName",
       width: 210,
       render: (n, r) => {
         const matchingConn = connections.find((c) => c.connection_id === r.connection_id || c.id === r.connection_id);
-        const name = n || r.issuerName || matchingConn?.their_label || matchingConn?.alias || "Authorized Issuer";
+        const name = n || r.issuerName || matchingConn?.their_label || matchingConn?.alias || "Issuing organization";
         return <span>{name}</span>;
       },
     },
     {
-      title: "Offered Claims",
+      title: "Information included",
       dataIndex: "attributes",
       key: "attributes",
       width: 220,
@@ -393,11 +438,22 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
       },
     },
     {
-      title: "Date Offered",
+      title: "Offered on",
       dataIndex: "createdAt",
       key: "createdAt",
       width: 130,
       render: (d) => <span style={{ whiteSpace: "nowrap" }}>{d ? new Date(d).toLocaleDateString() : "Recent"}</span>,
+    },
+    {
+      title: "Status",
+      key: "status",
+      width: 170,
+      render: (_, record) => {
+        const s = OFFER_STATUS[record.status] || OFFER_STATUS.action_needed;
+        return (
+          <StatusTag tone={s.tone} label={record.display_status || s.label} title={record.status_reason} />
+        );
+      },
     },
     {
       title: "Actions",
@@ -405,9 +461,15 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
       width: 280,
       align: "right",
       render: (_, record) => {
-        const isReadyToStore =
-          record.state === "credential-received" ||
-          record.state === "credential_received";
+        const status = record.status || "action_needed";
+        const isReadyToStore = status === "store";
+        if (!["action_needed", "store"].includes(status)) {
+          return (
+            <Button size="small" icon={<EyeOutlined />} onClick={() => setSelectedOfferForReview(record)}>
+              View
+            </Button>
+          );
+        }
 
         return (
           <Space size="small" style={{ whiteSpace: "nowrap" }}>
@@ -416,20 +478,20 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
               icon={<EyeOutlined />}
               onClick={() => setSelectedOfferForReview(record)}
             >
-              Review Offer
+              Review
             </Button>
             <Button
               type="primary"
               size="small"
               icon={<CheckCircleOutlined />}
               onClick={() => handleAcceptOffer(record.id)}
-              style={{ background: "#2563EB", borderColor: "#2563EB" }}
+              style={{ background: "var(--primary-color)", borderColor: "var(--primary-color)" }}
             >
-              {isReadyToStore ? "Store Credential" : "Accept"}
+              {isReadyToStore ? "Save to wallet" : "Accept"}
             </Button>
             <Popconfirm
-              title="Decline this credential offer?"
-              description="The issuer will be notified that you declined this offer."
+              title="Decline this document?"
+              description="The organization will be told that you declined it."
               onConfirm={() => handleDeclineOffer(record.id)}
               okText="Decline"
               cancelText="Cancel"
@@ -448,26 +510,26 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
   // Proof Request Columns for Table
   const proofColumns = [
     {
-      title: "Request Name",
+      title: "Request",
       dataIndex: "name",
       key: "name",
       width: 220,
       render: (n, r) => (
         <div>
-          <strong style={{ color: "var(--text-primary)", display: "block" }}>{n || "Proof Request"}</strong>
+          <strong style={{ color: "var(--text-primary)", display: "block" }}>{n || "Verification request"}</strong>
           <span style={{ fontSize: 11.5, color: "var(--text-muted)" }}>ID: {r.id}</span>
         </div>
       ),
     },
     {
-      title: "Requesting Organization",
+      title: "Requested by",
       dataIndex: "verifierName",
       key: "verifierName",
       width: 210,
       render: (v) => <span>{v || "Relying Party"}</span>,
     },
     {
-      title: "Requested Claims",
+      title: "Information asked for",
       dataIndex: "requestedAttributes",
       key: "requestedAttributes",
       width: 260,
@@ -493,52 +555,57 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
       title: "Status",
       dataIndex: "status",
       key: "status",
-      width: 110,
-      render: (s) => (
-        <Tag color={s === "verified" || s === "presented" ? "green" : "gold"}>
-          {(s || "pending").toUpperCase()}
-        </Tag>
-      ),
+      width: 190,
+      render: (s, record) => {
+        const st = PROOF_STATUS[s] || PROOF_STATUS.pending;
+        return (
+          <StatusTag tone={st.tone} label={st.label} title={record.status_reason} />
+        );
+      },
     },
     {
       title: "Action",
       key: "action",
       width: 180,
       align: "right",
-      render: (_, record) => (
-        <Button
-          type="primary"
-          size="small"
-          icon={<AuditOutlined />}
-          onClick={() => setSelectedProofForReview(record)}
-          style={{ background: "#1B365D", borderColor: "#1B365D", fontWeight: 600 }}
-        >
-          Review Request
-        </Button>
-      ),
+      // Only an open request can be answered; finished ones have nothing to do
+      render: (_, record) =>
+        record.status === "action_needed" ? (
+          <Button
+            type="primary"
+            size="small"
+            icon={<AuditOutlined />}
+            onClick={() => setSelectedProofForReview(record)}
+            style={{ background: "var(--primary-dark)", borderColor: "var(--primary-color)", fontWeight: 600 }}
+          >
+            Review
+          </Button>
+        ) : (
+          <span style={{ color: "var(--text-muted)" }}>—</span>
+        ),
     },
   ];
 
   // Connections Columns for Table
   const connectionColumns = [
     {
-      title: "Peer Organization",
+      title: "Organization",
       dataIndex: "their_label",
       key: "their_label",
       width: 220,
       render: (t, r) => (
         <div>
           <strong style={{ color: "var(--text-primary)", display: "block" }}>
-            {t || r.peerName || r.alias || "Connected Peer"}
+            {t || r.peerName || r.alias || "Connected organization"}
           </strong>
           <span style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
-            {r.role || (t?.includes("Issuer") || r.peerName?.includes("Issuer") ? "Issuer" : "Verifier")}
+            {r.role ? roleLabel(r.role) : t?.includes("Issuer") || r.peerName?.includes("Issuer") ? roleLabel("issuer") : roleLabel("verifier")}
           </span>
         </div>
       ),
     },
     {
-      title: "Peer DID",
+      title: "ID address",
       dataIndex: "their_did",
       key: "their_did",
       width: 260,
@@ -555,17 +622,17 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
       },
     },
     {
-      title: "Connection Status",
+      title: "Status",
       dataIndex: "state",
       key: "state",
       width: 130,
       render: (s, r) => {
         const active = s === "active" || s === "completed" || r.status === "active";
-        return <Tag color={active ? "green" : "gold"}>{active ? "ACTIVE" : "PENDING"}</Tag>;
+        return <StatusTag tone={active ? "ok" : "warn"} label={active ? "Connected" : "Connecting"} />;
       },
     },
     {
-      title: "Connected Date",
+      title: "Connected on",
       dataIndex: "createdAt",
       key: "createdAt",
       width: 130,
@@ -574,11 +641,11 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
   ];
 
   const tabTitles = {
-    dashboard: "Holder Portal • Overview",
-    credentials: "Holder Portal • My Credentials",
-    offers: "Holder Portal • Credential Offers",
-    proofs: "Holder Portal • Proof Requests",
-    connections: "Holder Portal • Connections",
+    dashboard: pageTitle("holder", "Overview"),
+    credentials: pageTitle("holder", "My documents"),
+    offers: pageTitle("holder", "Documents offered to me"),
+    proofs: pageTitle("holder", "Verification requests"),
+    connections: pageTitle("holder", "Connections"),
   };
 
   // Proof Request satisfaction analysis
@@ -595,7 +662,7 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
   const isFullMatch = requestedAttrs.length > 0 && missingAttrs.length === 0;
 
   return (
-    <DashboardLayout title={tabTitles[activeTab] || "Digital Identity Wallet"} role="holder" actions={didBadgeAction}>
+    <DashboardLayout title={tabTitles[activeTab] || PORTAL_NAMES.holder} role="holder" actions={didBadgeAction}>
       <div className="holder-dashboard animate-in">
         {/* ========================================================= */}
         {/* 1. TAB: OVERVIEW                                          */}
@@ -605,46 +672,46 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
             {/* 4 Stat Cards Row */}
             <div className="kpi-stats-row">
               <StatCard
-                title="WALLET CREDENTIALS"
+                title="MY DOCUMENTS"
                 value={credentials.length}
-                label="Verified Claims in Wallet"
+                label="In your wallet"
                 accent={{
-                  color: "#2563EB",
-                  bg: "#EFF6FF",
-                  grad: "linear-gradient(135deg, #1B365D, #2563EB)",
+                  color: "var(--primary-color)",
+                  bg: "var(--primary-light)",
+
                   icon: <WalletOutlined />,
                 }}
               />
               <StatCard
-                title="PENDING OFFERS"
+                title="DOCUMENTS OFFERED"
                 value={offers.length}
-                label="Awaiting Acceptance"
+                label="Waiting for your answer"
                 accent={{
-                  color: "#2563EB",
-                  bg: "#EFF6FF",
-                  grad: "linear-gradient(135deg, #1B365D, #2563EB)",
+                  color: "var(--primary-color)",
+                  bg: "var(--primary-light)",
+
                   icon: <FileDoneOutlined />,
                 }}
               />
               <StatCard
-                title="PROOF REQUESTS"
+                title="VERIFICATION REQUESTS"
                 value={proofRequests.length}
-                label="Verification Inquiries"
+                label="Waiting for your answer"
                 accent={{
-                  color: "#2563EB",
-                  bg: "#EFF6FF",
-                  grad: "linear-gradient(135deg, #1B365D, #2563EB)",
+                  color: "var(--primary-color)",
+                  bg: "var(--primary-light)",
+
                   icon: <AuditOutlined />,
                 }}
               />
               <StatCard
-                title="TRUSTED PEERS"
+                title="CONNECTIONS"
                 value={connections.length}
-                label="Connected Issuers & Verifiers"
+                label="Organizations you are connected to"
                 accent={{
-                  color: "#2563EB",
-                  bg: "#EFF6FF",
-                  grad: "linear-gradient(135deg, #1B365D, #2563EB)",
+                  color: "var(--primary-color)",
+                  bg: "var(--primary-light)",
+
                   icon: <TeamOutlined />,
                 }}
               />
@@ -657,39 +724,17 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
                   <SafetyCertificateOutlined />
                 </div>
                 <div style={{ minWidth: 0, flex: 1 }}>
-                  <div className="did-banner-label">HOLDER IDENTITY (DID)</div>
+                  <div className="did-banner-label">MY DIGITAL IDENTITY ADDRESS</div>
                   <code className="did-banner-code">{holderDid}</code>
                 </div>
               </div>
               <Button size="middle" icon={<CopyOutlined />} onClick={handleCopyDID} className="btn-copy-did">
-                Copy DID
+                Copy
               </Button>
             </div>
 
             {/* Wallet Status Section */}
             <div className="wallet-status-section">
-              <div className="wallet-status-card">
-                <div className="wallet-status-header">
-                  <div className="wallet-status-dot active" />
-                  <div>
-                    <h3 className="wallet-status-title">Wallet Status: Ready & Secured</h3>
-                    <p className="wallet-status-desc">
-                      Your digital identity wallet is active, synced with the trust network, and secured locally.
-                    </p>
-                  </div>
-                </div>
-                <div className="wallet-status-badges">
-                  <span className="status-badge-item">
-                    <CheckCircleFilled style={{ color: "#10B981" }} /> Network: Indicio / CDAC Ledger (Active)
-                  </span>
-                  <span className="status-badge-item">
-                    <LockOutlined style={{ color: "#2563EB" }} /> Storage: Local Sovereign Enclave (Encrypted)
-                  </span>
-                  <span className="status-badge-item">
-                    <SafetyCertificateOutlined style={{ color: "#2563EB" }} /> W3C Standard: Verifiable Credentials
-                  </span>
-                </div>
-              </div>
 
               {/* Action alert if any items require attention */}
               {(offers.length > 0 || proofRequests.length > 0) ? (
@@ -698,21 +743,21 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
                     <InfoCircleOutlined />
                   </div>
                   <div className="alert-content">
-                    <h4>Action Required</h4>
+                    <h4>Needs your answer</h4>
                     <p>
                       You have{" "}
                       {offers.length > 0 && (
                         <span>
-                          <strong>{offers.length} pending credential offer{offers.length > 1 ? "s" : ""}</strong>
+                          <strong>{offers.length} document{offers.length > 1 ? "s" : ""} offered to you</strong>
                         </span>
                       )}
                       {offers.length > 0 && proofRequests.length > 0 && " and "}
                       {proofRequests.length > 0 && (
                         <span>
-                          <strong>{proofRequests.length} pending proof request{proofRequests.length > 1 ? "s" : ""}</strong>
+                          <strong>{proofRequests.length} verification request{proofRequests.length > 1 ? "s" : ""}</strong>
                         </span>
                       )}{" "}
-                      awaiting your review and consent.
+                      waiting for your answer.
                     </p>
                   </div>
                   <div className="alert-actions">
@@ -721,9 +766,9 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
                         size="small"
                         type="primary"
                         onClick={() => navigate("/holder-offers")}
-                        style={{ background: "#2563EB", borderColor: "#2563EB" }}
+                        style={{ background: "var(--primary-color)", borderColor: "var(--primary-color)" }}
                       >
-                        Review Offers ({offers.length})
+                        Review documents ({offers.length})
                       </Button>
                     )}
                     {proofRequests.length > 0 && (
@@ -732,15 +777,15 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
                         onClick={() => navigate("/holder-proof-requests")}
                         style={{ fontWeight: 600 }}
                       >
-                        Review Proofs ({proofRequests.length})
+                        Review requests ({proofRequests.length})
                       </Button>
                     )}
                   </div>
                 </div>
               ) : (
                 <div className="wallet-action-alert-clear">
-                  <CheckCircleOutlined style={{ color: "#10B981", fontSize: 16 }} />
-                  <span>All clear: No pending credential offers or proof requests requiring action.</span>
+                  <CheckCircleOutlined style={{ color: "var(--success-text)", fontSize: 16 }} />
+                  <span>Nothing needs your answer right now.</span>
                 </div>
               )}
             </div>
@@ -750,11 +795,11 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
             <div className="about-holder-container animate-in-d2">
               <div className="about-header" style={{ borderBottom: "none", paddingBottom: 0 }}>
                 <span className="about-header-badge">
-                  <InfoCircleOutlined /> Workflow Guide
+                  <InfoCircleOutlined /> How it works
                 </span>
-                <h2>How Your Digital Wallet Works</h2>
+                <h2>How your Digital ID works</h2>
                 <p>
-                  A step-by-step overview of how verifiable credentials are received, held, and verified.
+                  How you receive, keep and share your digital documents.
                 </p>
               </div>
 
@@ -766,8 +811,8 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
                       <LinkOutlined />
                     </div>
                   </div>
-                  <h5>Connect Peer</h5>
-                  <p>Establish a private, encrypted connection with an authorized issuer or verifier.</p>
+                  <h5>Connect</h5>
+                  <p>Connect with an organization by scanning its QR code or opening its invitation link.</p>
                 </div>
 
                 <div className="lifecycle-step">
@@ -777,8 +822,8 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
                       <FileDoneOutlined />
                     </div>
                   </div>
-                  <h5>Inspect & Accept Offer</h5>
-                  <p>Review offered claims from the issuer and accept into your local wallet enclave.</p>
+                  <h5>Receive a document</h5>
+                  <p>Check the details in a document an organization offers you, then accept it.</p>
                 </div>
 
                 <div className="lifecycle-step">
@@ -788,8 +833,8 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
                       <AuditOutlined />
                     </div>
                   </div>
-                  <h5>Receive Proof Request</h5>
-                  <p>A relying party requests verification of specific claims or credentials.</p>
+                  <h5>Get a verification request</h5>
+                  <p>An organization asks to check some of your information.</p>
                 </div>
 
                 <div className="lifecycle-step">
@@ -799,8 +844,8 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
                       <LockOutlined />
                     </div>
                   </div>
-                  <h5>Review & Consent</h5>
-                  <p>Review exactly what claims will be disclosed before giving consent.</p>
+                  <h5>Decide what to share</h5>
+                  <p>See exactly what will be shared before you agree.</p>
                 </div>
 
                 <div className="lifecycle-step">
@@ -810,8 +855,8 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
                       <SendOutlined />
                     </div>
                   </div>
-                  <h5>Deliver Verifiable Proof</h5>
-                  <p>Submit cryptographically signed proof presentation to the verifier.</p>
+                  <h5>Share securely</h5>
+                  <p>Your information is sent securely, and the organization can confirm it is genuine.</p>
                 </div>
               </div>
             </div>
@@ -822,17 +867,19 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
         {/* 2. TAB: MY CREDENTIALS                                    */}
         {/* ========================================================= */}
         {activeTab === "credentials" && (
+          <>
+          <CredentialLocations />
           <div className="content-card animate-in-d1">
             <div className="issuance-subtab-toolbar">
               <div>
-                <h2 className="issuance-subtab-title">My Credentials ({credentials.length})</h2>
+                <h2 className="issuance-subtab-title">My documents ({credentials.length})</h2>
                 <p className="issuance-subtab-desc">
-                  Verifiable digital identity credentials stored in your sovereign wallet.
+                  Documents kept in your online wallet. Documents on your phone are listed above.
                 </p>
               </div>
               <Input
                 prefix={<SearchOutlined style={{ color: "var(--text-muted)" }} />}
-                placeholder="Search credentials or issuers..."
+                placeholder="Search documents or organizations"
                 value={filterQuery}
                 onChange={(e) => setFilterQuery(e.target.value)}
                 className="holder-toolbar-search"
@@ -882,29 +929,30 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
             {/* Credentials Records Table View */}
             <div style={{ marginTop: 32 }}>
               <h3 style={{ fontSize: 16, marginBottom: 12, fontWeight: 700, color: "var(--text-primary)" }}>
-                Credential Records & Claims
+                Documents in your online wallet
               </h3>
               <Table
+                locale={{ emptyText: "No documents in your online wallet yet." }}
                 dataSource={filteredCredentials}
                 scroll={{ x: 800 }}
                 className="issuance-table"
                 columns={[
                   {
-                    title: "Credential Name",
+                    title: "Document",
                     dataIndex: "credentialDefinition",
                     key: "credentialDefinition",
                     width: 220,
                     render: (d, r) => <strong>{d || r.type}</strong>,
                   },
                   {
-                    title: "Issuer Authority",
+                    title: "Issued by",
                     dataIndex: "issuerName",
                     key: "issuerName",
                     width: 190,
                     render: (n, r) => <span>{n || r.issuer}</span>,
                   },
                   {
-                    title: "Issue Date",
+                    title: "Issued on",
                     dataIndex: "issueDate",
                     key: "issueDate",
                     width: 120,
@@ -916,11 +964,7 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
                     key: "revocationStatus",
                     width: 120,
                     render: (rev) =>
-                      rev === "revoked" ? (
-                        <Tag color="error">REVOKED</Tag>
-                      ) : (
-                        <Tag color="success">ACTIVE</Tag>
-                      ),
+                      rev === "revoked" ? <StatusTag tone="bad" label="Cancelled" /> : <StatusTag tone="ok" label="Valid" />,
                   },
                   {
                     title: "Actions",
@@ -934,25 +978,25 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
                           icon={<EyeOutlined />}
                           onClick={() => setSelectedCredentialForView(record)}
                         >
-                          View Claims
+                          View
                         </Button>
                         <Popconfirm
-                          title="Remove credential from wallet?"
+                          title="Remove this document?"
                           description={
                             <div style={{ maxWidth: 280 }}>
-                              Are you sure you want to remove this credential from your wallet?
+                              It will be deleted from your wallet. You can ask the organization to issue it again.
                               <div style={{ marginTop: 6, fontSize: 11, color: "var(--text-muted)" }}>
                                 Note: This only deletes your local wallet copy and does not revoke the credential on the ledger.
                               </div>
                             </div>
                           }
                           onConfirm={() => handleRemoveCredential(record.id)}
-                          okText="Yes, Remove"
+                          okText="Remove"
                           cancelText="Cancel"
                           okButtonProps={{ danger: true }}
                         >
                           <Button size="small" danger icon={<DeleteOutlined />}>
-                            Remove from Wallet
+                            Remove
                           </Button>
                         </Popconfirm>
                       </Space>
@@ -966,6 +1010,7 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
               />
             </div>
           </div>
+          </>
         )}
 
         {/* ========================================================= */}
@@ -975,12 +1020,12 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
           <div className="content-card animate-in-d1">
             <div className="issuance-subtab-toolbar" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
               <div>
-                <h2 className="issuance-subtab-title">Credential Offers ({offers.length})</h2>
+                <h2 className="issuance-subtab-title">Documents offered to me ({offers.length})</h2>
                 <p className="issuance-subtab-desc">
-                  Inspect and review credential offers issued to you by verified authorities.
+                  Check each document before you accept it.
                 </p>
               </div>
-              {offers.length > 0 && <Tag color="blue">Action Required</Tag>}
+              {offers.length > 0 && <Tag color="blue">Needs your answer</Tag>}
             </div>
 
             <Table
@@ -992,7 +1037,7 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
               className="issuance-table"
               scroll={{ x: 950 }}
               locale={{
-                emptyText: "No pending credential offers. You will be notified when an issuer offers a new credential.",
+                emptyText: "No documents offered yet. We will let you know when an organization offers you one.",
               }}
             />
           </div>
@@ -1005,13 +1050,13 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
           <div className="content-card animate-in-d1">
             <div className="issuance-subtab-toolbar" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12 }}>
               <div>
-                <h2 className="issuance-subtab-title">Proof Requests ({proofRequests.length})</h2>
+                <h2 className="issuance-subtab-title">Verification requests ({proofRequests.length})</h2>
                 <p className="issuance-subtab-desc">
-                  Verification inquiries from relying parties requesting proof of specific claims or credentials.
+                  Organizations asking to check some of your information.
                 </p>
               </div>
               <Button icon={<ShareAltOutlined />} onClick={() => setIsShareProofModalOpen(true)}>
-                Share Proof Ad-Hoc
+                Share information
               </Button>
             </div>
 
@@ -1024,7 +1069,7 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
               className="issuance-table"
               scroll={{ x: 850 }}
               locale={{
-                emptyText: "No pending proof requests. Relying parties have not requested any verifications.",
+                emptyText: "No verification requests yet."
               }}
             />
           </div>
@@ -1039,16 +1084,16 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
               <div>
                 <h2 className="issuance-subtab-title">Connections ({connections.length})</h2>
                 <p className="issuance-subtab-desc">
-                  Secure, encrypted peer-to-peer DIDComm channels established with issuers and verifiers.
+                  Organizations you have a secure connection with.
                 </p>
               </div>
               <Button
                 type="primary"
                 icon={<LinkOutlined />}
                 onClick={() => setIsConnectionModalOpen(true)}
-                style={{ background: "#1B365D", borderColor: "#1B365D" }}
+                style={{ background: "var(--primary-dark)", borderColor: "var(--primary-color)" }}
               >
-                Connection Manager
+                Manage connections
               </Button>
             </div>
 
@@ -1060,7 +1105,7 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
               pagination={false}
               className="issuance-table"
               scroll={{ x: 750 }}
-              locale={{ emptyText: "No peer connections established yet." }}
+              locale={{ emptyText: "You are not connected to any organization yet." }}
             />
           </div>
         )}
@@ -1072,8 +1117,8 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
         <Modal
           title={
             <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-              <FileDoneOutlined style={{ color: "#2563EB", fontSize: 18 }} />
-              <span style={{ fontSize: 17, fontWeight: 700 }}>Review Credential Offer</span>
+              <FileDoneOutlined style={{ color: "var(--primary-color)", fontSize: 18 }} />
+              <span style={{ fontSize: 17, fontWeight: 700 }}>Review document</span>
             </div>
           }
           open={!!selectedOfferForReview}
@@ -1115,39 +1160,39 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
               selectedOfferForReview.schemaName ||
               selectedOfferForReview.schema_name ||
               selectedOfferForReview.comment ||
-              "Verifiable Credential";
+              "Digital document";
 
             const issuerAuthority =
               selectedOfferForReview.senderName ||
               selectedOfferForReview.issuerName ||
               matchingConn?.their_label ||
               matchingConn?.alias ||
-              "Authorized Issuer";
+              "Issuing organization";
 
             const issuerDid =
               selectedOfferForReview.senderDid ||
               selectedOfferForReview.issuerDid ||
               matchingConn?.their_did ||
-              "did:sov:issuer";
+              "Not available";
 
             return (
               <div className="offer-review-modal-body">
                 <div className="offer-summary-box">
                   <div className="offer-summary-row">
-                    <span className="summary-label">Credential Name</span>
+                    <span className="summary-label">Document</span>
                     <strong className="summary-val">{credName}</strong>
                   </div>
                   <div className="offer-summary-row">
-                    <span className="summary-label">Issuer Authority</span>
+                    <span className="summary-label">Issued by</span>
                     <span className="summary-val">{issuerAuthority}</span>
                   </div>
                   <div className="offer-summary-row">
-                    <span className="summary-label">Issuer DID</span>
+                    <span className="summary-label">Organization ID address</span>
                     <code className="summary-val mono-code">{issuerDid}</code>
                   </div>
                   {selectedOfferForReview.comment && (
                     <div className="offer-summary-row">
-                      <span className="summary-label">Issuer Note</span>
+                      <span className="summary-label">Note from the organization</span>
                       <span className="summary-val">{selectedOfferForReview.comment}</span>
                     </div>
                   )}
@@ -1158,15 +1203,15 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
                     Offered Claims ({claimEntries.length})
                   </h4>
                   <p style={{ fontSize: 12.5, color: "var(--text-secondary)", marginBottom: 12 }}>
-                    The issuer has certified the following claims for this credential. Inspect them before accepting into your wallet:
+                    Check that these details are correct before you accept the document.
                   </p>
 
                   <div className="claims-table-wrapper">
                     <table className="claims-review-table">
                       <thead>
                         <tr>
-                          <th>Claim / Attribute</th>
-                          <th>Certified Value</th>
+                          <th>Detail</th>
+                          <th>Value</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -1184,22 +1229,22 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
                 <div style={{ display: "flex", justifyContent: "flex-end", gap: 10, marginTop: 24 }}>
                   <Button onClick={() => setSelectedOfferForReview(null)}>Close</Button>
                   <Popconfirm
-                    title="Decline this credential offer?"
-                    description="The issuer will be notified that you declined this offer."
+                    title="Decline this document?"
+                    description="The organization will be told that you declined it."
                     onConfirm={() => handleDeclineOffer(selectedOfferForReview.id)}
                     okText="Decline"
                     cancelText="Cancel"
                     okButtonProps={{ danger: true }}
                   >
-                    <Button danger>Decline Offer</Button>
+                    <Button danger>Decline</Button>
                   </Popconfirm>
                   <Button
                     type="primary"
                     icon={<CheckCircleOutlined />}
                     onClick={() => handleAcceptOffer(selectedOfferForReview.id)}
-                    style={{ background: "#2563EB", borderColor: "#2563EB" }}
+                    style={{ background: "var(--primary-color)", borderColor: "var(--primary-color)" }}
                   >
-                    Accept into Wallet
+                    Accept
                   </Button>
                 </div>
               </div>
@@ -1213,8 +1258,8 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
         <Modal
           title={
             <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-              <AuditOutlined style={{ color: "#1B365D", fontSize: 18 }} />
-              <span style={{ fontSize: 17, fontWeight: 700 }}>Review Proof Request</span>
+              <AuditOutlined style={{ color: "var(--primary-color)", fontSize: 18 }} />
+              <span style={{ fontSize: 17, fontWeight: 700 }}>Review verification request</span>
             </div>
           }
           open={!!selectedProofForReview}
@@ -1229,27 +1274,32 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
             <div className="proof-review-modal-body">
               {/* Who is requesting */}
               <div className="proof-verifier-box">
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12 }}>
-                  <div>
-                    <span className="verifier-sub-label">REQUESTING ORGANIZATION</span>
-                    <h3 className="verifier-name">{selectedProofForReview.verifierName || "Verified Organization"}</h3>
-                    <code className="verifier-did">{selectedProofForReview.verifierDid}</code>
-                  </div>
-                  <Tag color="blue" style={{ marginTop: 4 }}>
-                    VERIFICATION REQUEST
-                  </Tag>
-                </div>
-                {selectedProofForReview.purpose && (
-                  <p className="verifier-purpose">
-                    <strong>Purpose:</strong> {selectedProofForReview.purpose}
-                  </p>
+                <h3 className="verifier-name">
+                  {selectedProofForReview.verifierName || "An organization"} is asking to check your information
+                </h3>
+                {selectedProofForReview.verifierDid && (
+                  <code className="verifier-did">{selectedProofForReview.verifierDid}</code>
                 )}
+                <dl className="share-request-facts">
+                  <div>
+                    <dt>Why</dt>
+                    <dd>{selectedProofForReview.purpose || "They did not give a reason."}</dd>
+                  </div>
+                  <div>
+                    <dt>What</dt>
+                    <dd>
+                      {requestedAttrs.length} detail{requestedAttrs.length === 1 ? "" : "s"}
+                      {requestedPredicates.length > 0 &&
+                        ` and ${requestedPredicates.length} check${requestedPredicates.length === 1 ? "" : "s"} done without showing the value`}
+                    </dd>
+                  </div>
+                </dl>
               </div>
 
               {/* Which credential satisfies this request */}
               <div style={{ marginTop: 20 }}>
                 <label style={{ display: "block", marginBottom: 6, fontWeight: 600, fontSize: 13 }}>
-                  Select Wallet Credential to Satisfy Request:
+                  Choose the document to share from:
                 </label>
                 <Select
                   value={selectedCredentialIdForProof}
@@ -1270,14 +1320,14 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
                 <div style={{ marginTop: 8 }}>
                   {isFullMatch ? (
                     <div className="satisfaction-banner match">
-                      <CheckCircleFilled style={{ color: "#10B981" }} />
-                      <span>This credential satisfies all {requestedAttrs.length} requested claims.</span>
+                      <CheckCircleFilled style={{ color: "var(--success-text)" }} />
+                      <span>This document has all {requestedAttrs.length} details asked for.</span>
                     </div>
                   ) : (
                     <div className="satisfaction-banner partial">
-                      <ExclamationCircleOutlined style={{ color: "#F59E0B" }} />
+                      <ExclamationCircleOutlined style={{ color: "var(--warning-text)" }} />
                       <span>
-                        Missing {missingAttrs.length} claim(s): <strong>{missingAttrs.join(", ")}</strong>. Choose another credential if available.
+                        Missing {missingAttrs.length} detail(s): <strong>{missingAttrs.join(", ")}</strong>. Choose another document if you have one.
                       </span>
                     </div>
                   )}
@@ -1287,15 +1337,15 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
               {/* What will be shared table */}
               <div style={{ marginTop: 20 }}>
                 <h4 style={{ fontSize: 13.5, fontWeight: 700, marginBottom: 8, color: "var(--text-primary)" }}>
-                  Information to Be Shared (Review & Consent):
+                  What you will share
                 </h4>
                 <div className="claims-table-wrapper">
                   <table className="claims-review-table">
                     <thead>
                       <tr>
-                        <th>Requested Claim</th>
-                        <th>Your Credential Value</th>
-                        <th style={{ textAlign: "right" }}>Sharing Mode</th>
+                        <th>Detail asked for</th>
+                        <th>Your value</th>
+                        <th style={{ textAlign: "right" }}>What is shared</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1313,11 +1363,11 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
                                   String(val)
                                 ) : (
                                   <span style={{ color: "var(--text-muted)", fontStyle: "italic" }}>
-                                    Hidden (ZKP Predicate Proof)
+                                    Not shown (only the check result)
                                   </span>
                                 )
                               ) : (
-                                <Tag color="error">Not in credential</Tag>
+                                <Tag color="error">Not in this document</Tag>
                               )}
                             </td>
                             <td style={{ textAlign: "right" }}>
@@ -1329,7 +1379,7 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
                                     setRevealedAttributes((prev) => ({ ...prev, [attr]: checked }))
                                   }
                                   checkedChildren="Reveal"
-                                  unCheckedChildren="Hide (ZKP)"
+                                  unCheckedChildren="Hide"
                                 />
                               ) : (
                                 <span style={{ fontSize: 11, color: "var(--text-muted)" }}>Unavailable</span>
@@ -1346,11 +1396,11 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
                 {requestedPredicates.length > 0 && (
                   <div style={{ marginTop: 12, padding: "10px 12px", background: "var(--surface-2)", borderRadius: 8 }}>
                     <span style={{ fontSize: 12, fontWeight: 600, display: "block", marginBottom: 4 }}>
-                      Zero-Knowledge Predicate Conditions:
+                      Checks done without showing the value:
                     </span>
                     {requestedPredicates.map((p, idx) => (
                       <div key={idx} style={{ fontSize: 12, color: "var(--text-secondary)" }}>
-                        • <code>{p.name} {p.p_type} {p.p_value}</code> — <Tag color="success">Satisfied by your credential</Tag>
+                        • <code>{p.name} {p.p_type} {p.p_value}</code> — <Tag color="success">Met</Tag>
                       </div>
                     ))}
                   </div>
@@ -1358,32 +1408,27 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
               </div>
 
               <div className="proof-consent-notice">
-                <InfoCircleOutlined style={{ color: "#2563EB" }} />
+                <InfoCircleOutlined style={{ color: "var(--primary-color)" }} />
                 <span>
-                  The proof presentation will be cryptographically signed with your private key. Only the claims shown above will be shared.
+                  Your answer is signed securely so the organization knows it is genuine. Only the details above are shared.
                 </span>
               </div>
 
               <div style={{ display: "flex", justifyContent: "flex-end", gap: 10, marginTop: 24 }}>
                 <Button onClick={() => setSelectedProofForReview(null)}>Close</Button>
                 <Popconfirm
-                  title="Decline this proof request?"
+                  title="Decline this request?"
                   description="The requesting organization will be notified that you declined."
                   onConfirm={() => handleDeclineProofRequest(selectedProofForReview.id)}
                   okText="Decline"
                   cancelText="Back"
                   okButtonProps={{ danger: true }}
                 >
-                  <Button danger>Decline Request</Button>
+                  <Button danger>Decline</Button>
                 </Popconfirm>
-                <Button
-                  type="primary"
-                  icon={<SendOutlined />}
-                  onClick={handlePresentProof}
-                  style={{ background: "#1B365D", borderColor: "#1B365D" }}
-                >
-                  Share Proof
-                </Button>
+                <ActionButton type="primary" icon={<SendOutlined />} onAction={handlePresentProof}>
+                  Share these details
+                </ActionButton>
               </div>
             </div>
           )}
@@ -1395,8 +1440,8 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
         <Modal
           title={
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <ShareAltOutlined style={{ color: "#2563EB" }} />
-              <span>Share Verifiable Proof Ad-Hoc</span>
+              <ShareAltOutlined style={{ color: "var(--primary-color)" }} />
+              <span>Share information</span>
             </div>
           }
           open={isShareProofModalOpen}
@@ -1407,18 +1452,18 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
           destroyOnHidden
         >
           <Form form={shareProofForm} layout="vertical" onFinish={handleShareProofSubmit} style={{ marginTop: 16 }}>
-            <Form.Item name="connectionId" label="Recipient Peer (Verifier)" rules={[{ required: true, message: "Select peer" }]}>
-              <Select placeholder="Select connected peer">
+            <Form.Item name="connectionId" label="Share with" rules={[{ required: true, message: "Choose an organization" }]}>
+              <Select placeholder="Choose an organization">
                 {connections.map((c) => (
                   <Option key={c.connection_id || c.id} value={c.connection_id || c.id}>
-                    {c.their_label || c.peerName || "Connected Peer"}
+                    {c.their_label || c.peerName || "Connected organization"}
                   </Option>
                 ))}
               </Select>
             </Form.Item>
 
-            <Form.Item name="credentialId" label="Credential to Present" rules={[{ required: true, message: "Select credential" }]}>
-              <Select placeholder="Select credential from wallet">
+            <Form.Item name="credentialId" label="Document" rules={[{ required: true, message: "Choose a document" }]}>
+              <Select placeholder="Choose a document">
                 {credentials.map((c) => (
                   <Option key={c.id} value={c.id}>
                     {c.credentialDefinition || c.type} (Issued by {c.issuerName || c.issuer})
@@ -1427,14 +1472,14 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
               </Select>
             </Form.Item>
 
-            <Form.Item name="comment" label="Note / Verification Purpose (Optional)">
-              <Input placeholder="e.g. Presenting university degree for background check" />
+            <Form.Item name="comment" label="Note (optional)">
+              <Input placeholder="e.g. Degree certificate for a job application" />
             </Form.Item>
 
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 10, marginTop: 24 }}>
               <Button onClick={() => setIsShareProofModalOpen(false)}>Close</Button>
-              <Button type="primary" htmlType="submit" style={{ background: "#2563EB" }}>
-                Deliver Presentation
+              <Button type="primary" htmlType="submit" style={{ background: "var(--primary-color)" }}>
+                Share
               </Button>
             </div>
           </Form>
@@ -1457,6 +1502,7 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
             loadData();
           }}
           connections={connections}
+          onChanged={loadData}
           onCreateInvitation={holderService.createInvitation}
           onReceiveInvitation={holderService.receiveInvitation}
           role="holder"

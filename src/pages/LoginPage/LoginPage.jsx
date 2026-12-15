@@ -24,7 +24,9 @@ import {
 } from "@ant-design/icons";
 import TrustDiagram from "../Home/TrustDiagram";
 import { authService } from "../../services/apiClient";
+import cdacLogo from "../../assets/cdac-logo.png";
 import "./LoginPage.css";
+import { ROLE_LABELS, ROLE_TABS, roleLabel } from "../../copy/terms";
 
 const LoginPage = ({ role: propRole, initialMode = "login" }) => {
   const { role: paramRole } = useParams();
@@ -68,28 +70,28 @@ const LoginPage = ({ role: propRole, initialMode = "login" }) => {
 
   const roleMeta = {
     issuer: {
-      name: "Issuer",
+      name: ROLE_LABELS.issuer,
       icon: <BankOutlined />,
-      subtitle: "Credential Issuance & Schema Registry",
-      color: "#2563EB",
+      subtitle: "For organizations that issue digital documents",
+      color: "var(--primary-color)",
     },
     holder: {
-      name: "Holder",
+      name: ROLE_LABELS.holder,
       icon: <UserOutlined />,
-      subtitle: "Self-Sovereign Digital Identity Wallet",
-      color: "#06B6D4",
+      subtitle: "Keep and share your own digital documents",
+      color: "var(--primary-color)",
     },
     verifier: {
-      name: "Verifier",
+      name: ROLE_LABELS.verifier,
       icon: <SafetyCertificateOutlined />,
-      subtitle: "Zero-Knowledge Proof & Policy Verification",
-      color: "#F59E0B",
+      subtitle: "For organizations that check digital documents",
+      color: "var(--warning-text)",
     },
     admin: {
-      name: "Admin",
+      name: ROLE_LABELS.admin,
       icon: <SettingOutlined />,
-      subtitle: "System Governance & Multi-Tenant Infrastructure",
-      color: "#8B5CF6",
+      subtitle: "Manage organizations, users and the system",
+      color: "var(--primary-color)",
     },
   };
 
@@ -329,7 +331,7 @@ const LoginPage = ({ role: propRole, initialMode = "login" }) => {
 
   const handleModeSwitch = (newMode) => {
     if (newMode === "register" && activeRole === "admin") {
-      setLoginError("Admin accounts cannot be self-registered. Please sign in with system credentials.");
+      setLoginError("Administrator accounts cannot be created here. Sign in with the account you were given.");
       return;
     }
     setMode(newMode);
@@ -389,15 +391,9 @@ const LoginPage = ({ role: propRole, initialMode = "login" }) => {
       // Client-side defense-in-depth: assert that authenticated role matches active portal
       if (userRole && userRole.toLowerCase() !== activeRole.toLowerCase()) {
         await logout();
-        const roleLabels = {
-          issuer: "Credential Issuer",
-          holder: "Digital Wallet Holder",
-          verifier: "Verifier Authority",
-          admin: "System Administrator",
-        };
-        const regLabel = roleLabels[userRole.toLowerCase()] || userRole;
+        const regLabel = ROLE_LABELS[userRole.toLowerCase()] || userRole;
         setLoginError(
-          `Unauthorized Portal: This account is registered as a ${regLabel}. Please log in via the ${regLabel} portal.`
+          `This is an account for: ${regLabel}. Choose the "${regLabel}" tab and sign in there.`
         );
         setIsSubmitting(false);
         return;
@@ -405,7 +401,7 @@ const LoginPage = ({ role: propRole, initialMode = "login" }) => {
 
       navigate(`/${userRole}-dashboard`, { replace: true });
     } catch (err) {
-      const errStr = typeof err === "string" ? err : err.message || "Login failed. Please check credentials.";
+      const errStr = typeof err === "string" ? err : err.message || "Sign-in failed. Check your username and password.";
       const lower = errStr.toLowerCase();
       if (
         lower.includes("unauthorized portal") ||
@@ -427,7 +423,7 @@ const LoginPage = ({ role: propRole, initialMode = "login" }) => {
             <button
               type="button"
               style={{
-                color: "#2563eb",
+                color: "var(--primary-color)",
                 fontWeight: 700,
                 textDecoration: "underline",
                 cursor: "pointer",
@@ -437,13 +433,13 @@ const LoginPage = ({ role: propRole, initialMode = "login" }) => {
               }}
               onClick={() => switchToOtpVerification(potentialEmail)}
             >
-              📬 Complete Account Registration Verification →
+              Complete account registration verification →
             </button>
           </div>
         );
       } else if (errStr.toLowerCase().includes("invalid credentials")) {
         setLoginError(
-          "Invalid credentials. Please enter your registered username and password."
+          "Wrong username or password. Try again."
         );
       } else {
         setLoginError(errStr);
@@ -489,13 +485,13 @@ const LoginPage = ({ role: propRole, initialMode = "login" }) => {
 
         setTimeout(() => {
           setMode("login");
-          setRegSuccess("Account verified! Please sign in with your credentials.");
+          setRegSuccess("Your email is confirmed. You can sign in now.");
         }, 1200);
       } else {
         setOtpState((prev) => ({
           ...prev,
           isVerifying: false,
-          errorMsg: res?.message || "Invalid or expired OTP. Please check and try again.",
+          errorMsg: res?.message || "That code is wrong or has expired. Check it and try again.",
         }));
       }
     } catch (err) {
@@ -503,7 +499,7 @@ const LoginPage = ({ role: propRole, initialMode = "login" }) => {
         err?.response?.data?.message ||
         err?.response?.data?.error ||
         err?.message ||
-        "Failed to verify OTP. Please try again.";
+        "The code could not be checked. Try again.";
       setOtpState((prev) => ({
         ...prev,
         isVerifying: false,
@@ -525,7 +521,7 @@ const LoginPage = ({ role: propRole, initialMode = "login" }) => {
     try {
       const res = await authService.resendOtp({ email: cleanEmail });
       if (res?.success || res?.status === 200 || res?.data) {
-        message.success("New OTP sent to " + cleanEmail);
+        message.success("A new code was sent to " + cleanEmail);
         setOtpState((prev) => ({
           ...prev,
           isResending: false,
@@ -536,7 +532,7 @@ const LoginPage = ({ role: propRole, initialMode = "login" }) => {
         setOtpState((prev) => ({
           ...prev,
           isResending: false,
-          errorMsg: res?.message || "Failed to resend OTP",
+          errorMsg: res?.message || "The code could not be sent",
         }));
       }
     } catch (err) {
@@ -544,7 +540,7 @@ const LoginPage = ({ role: propRole, initialMode = "login" }) => {
         err?.response?.data?.message ||
         err?.response?.data?.error ||
         err?.message ||
-        "Failed to resend OTP. Please try again.";
+        "The code could not be sent. Try again.";
       setOtpState((prev) => ({
         ...prev,
         isResending: false,
@@ -763,7 +759,7 @@ const LoginPage = ({ role: propRole, initialMode = "login" }) => {
     // Validate role-specific required fields
     if (activeRole === "issuer" || activeRole === "verifier") {
       if (!regForm.first_name.trim() || !regForm.last_name.trim()) {
-        setRegError("First and last legal names are required for " + roleMeta[activeRole].name + ".");
+        setRegError("Enter your first and last name.");
         return;
       }
       if (!regForm.organizationName.trim()) {
@@ -774,7 +770,7 @@ const LoginPage = ({ role: propRole, initialMode = "login" }) => {
 
     if (activeRole === "issuer") {
       if (!regForm.regionState || !regForm.regionCity) {
-        setRegError("Operating geographic region (State and City) is required for Issuer.");
+        setRegError("Enter the state and city where your organization works.");
         return;
       }
     }
@@ -895,25 +891,9 @@ const LoginPage = ({ role: propRole, initialMode = "login" }) => {
       <header className="login-navbar">
         <div className="login-brand" onClick={() => navigate("/")} style={{ cursor: "pointer" }}>
           <div className="login-brand-icon">
-            <svg width="22" height="24" viewBox="0 0 24 26" fill="none">
-              <path
-                d="M12 1L22 5.5V13.5C22 19.5 17.5 24 12 25.5C6.5 24 2 19.5 2 13.5V5.5L12 1Z"
-                fill="#1D4ED8"
-                stroke="#60A5FA"
-                strokeWidth="1.5"
-              />
-              <path
-                d="M8.5 13L11 15.5L15.5 10"
-                stroke="#FFFFFF"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
+            <img src={cdacLogo} alt="C-DAC" />
           </div>
-          <div className="login-brand-name">
-            SSI <span>Platform</span>
-          </div>
+          <div className="login-brand-name">SSI Platform</div>
         </div>
 
         <div className="login-nav-right">
@@ -928,7 +908,8 @@ const LoginPage = ({ role: propRole, initialMode = "login" }) => {
           <button
             className="theme-toggle-btn"
             onClick={toggleTheme}
-            title={dark ? "Switch to Light Mode" : "Switch to Dark Mode"}
+            title={dark ? "Switch to light mode" : "Switch to dark mode"}
+            aria-label={dark ? "Switch to light mode" : "Switch to dark mode"}
           >
             {dark ? <SunOutlined /> : <MoonOutlined />}
           </button>
@@ -941,16 +922,15 @@ const LoginPage = ({ role: propRole, initialMode = "login" }) => {
           {/* Left Side: 3D Isometric Trust Diagram */}
           <div className="login-diagram-panel">
             <div className="diagram-panel-header">
-              <span className="diagram-panel-badge">Decentralized Trust Network</span>
               <h2>
                 {mode === "register" || mode === "verify-otp"
-                  ? "Register New Agent"
+                  ? "Create an account"
                   : mode === "forgot-password" || mode === "reset-password"
-                    ? "Reset Agent Password"
-                    : "Select & Authenticate Agent"}
+                    ? "Reset your password"
+                    : "Choose your portal"}
               </h2>
               <p>
-                Each portal is cryptographically segregated. Click a node below or choose a tab to authenticate or register.
+                Organizations that issue documents, individuals, organizations that check documents, and administrators each have their own portal. Pick one in the picture or the tabs.
               </p>
             </div>
 
@@ -964,24 +944,26 @@ const LoginPage = ({ role: propRole, initialMode = "login" }) => {
 
             <div className="diagram-agent-indicator">
               <span className="indicator-dot" />
-              <span>Current Selection: <strong>{currentRoleInfo.name}</strong></span>
+              <span>Selected: <strong>{currentRoleInfo.name}</strong></span>
             </div>
           </div>
 
           {/* Right Side: Folder Tabbed Auth Panel */}
           <div className="login-folder-panel">
             {/* Top Folder Tabs: issuer | holder | verifier | admin */}
-            <div className="folder-tabs-bar">
+            <div className="folder-tabs-bar" role="tablist" aria-label="Portal">
               {["issuer", "holder", "verifier", "admin"].map((r) => {
                 const isActive = activeRole === r;
                 return (
                   <button
                     key={r}
                     type="button"
+                    role="tab"
+                    aria-selected={isActive}
                     className={`folder-tab ${isActive ? "active-folder-tab" : ""}`}
                     onClick={() => handleRoleChange(r)}
                   >
-                    <span className="tab-label">{r}</span>
+                    <span className="tab-label">{ROLE_TABS[r]}</span>
                   </button>
                 );
               })}
@@ -994,14 +976,14 @@ const LoginPage = ({ role: propRole, initialMode = "login" }) => {
                 <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                   <h3 className="login-heading">
                     {mode === "register"
-                      ? "register:"
+                      ? "Create account"
                       : mode === "verify-otp"
-                        ? "verify otp:"
+                        ? "Verify your email"
                         : mode === "forgot-password"
-                          ? "forgot password:"
+                          ? "Forgot password"
                           : mode === "reset-password"
-                            ? "reset password:"
-                            : "login:"}
+                            ? "Set a new password"
+                            : "Sign in"}
                   </h3>
                   <span className="active-role-pill">
                     {currentRoleInfo.icon}
@@ -1010,7 +992,7 @@ const LoginPage = ({ role: propRole, initialMode = "login" }) => {
                 </div>
 
                 {activeRole === "admin" && (
-                  <span className="admin-lock-badge">System Operator</span>
+                  <span className="admin-lock-badge">Staff only</span>
                 )}
                 {mode === "verify-otp" && (
                   <span className="step-badge-indicator">Step 2 of 2</span>
@@ -1025,14 +1007,14 @@ const LoginPage = ({ role: propRole, initialMode = "login" }) => {
 
               <p className="login-subtext">
                 {mode === "register"
-                  ? `Create a verified ${currentRoleInfo.name} entity on the decentralized trust network.`
+                  ? `Create an account for: ${currentRoleInfo.name}.`
                   : mode === "verify-otp"
-                    ? `Enter the 6-digit OTP code sent to your email to activate your account.`
+                    ? `Enter the 6-digit code we sent to your email to activate your account.`
                     : mode === "forgot-password"
                       ? `Enter your registered email address to receive a password reset code.`
                       : mode === "reset-password"
                         ? `Enter the verification code sent to your email and set your new password.`
-                        : `Enter your credentials to access the ${currentRoleInfo.name} portal.`}
+                        : `Enter your username and password.`}
               </p>
 
 
@@ -1042,16 +1024,16 @@ const LoginPage = ({ role: propRole, initialMode = "login" }) => {
                   className="session-conflict-card animate-in"
                   style={{
                     padding: "24px 20px",
-                    background: "var(--surface-2, #F8FAFC)",
-                    borderRadius: 12,
-                    border: "1px solid var(--border-color, #E2E8F0)",
+                    background: "var(--surface-2, var(--surface-hover))",
+                    borderRadius: 8,
+                    border: "1px solid var(--border-color, var(--border-color))",
                     textAlign: "center",
                     marginTop: 16,
                   }}
                 >
-                  <LockOutlined style={{ fontSize: 36, color: "#2563EB", marginBottom: 12 }} />
+                  <LockOutlined style={{ fontSize: 36, color: "var(--primary-color)", marginBottom: 12 }} />
                   <h3 style={{ fontSize: 16, fontWeight: 700, margin: "0 0 8px", color: "var(--text-primary)" }}>
-                    Active Portal Session Detected
+                    You are already signed in
                   </h3>
                   <p
                     style={{
@@ -1061,9 +1043,9 @@ const LoginPage = ({ role: propRole, initialMode = "login" }) => {
                       margin: "0 0 20px",
                     }}
                   >
-                    You are currently signed into the <strong>{user?.role?.toUpperCase()}</strong> portal as{" "}
-                    <code>{user?.username}</code>. Only one active portal session is permitted at a time in this browser.
-                    To access the <strong>{activeRole.toUpperCase()}</strong> portal, please log out of your active session.
+                    You are signed in to the <strong>{roleLabel(user?.role)}</strong> portal as{" "}
+                    <code>{user?.username}</code>. Only one portal can be open at a time in this browser.
+                    To use the <strong>{roleLabel(activeRole)}</strong> portal, sign out first.
                   </p>
                   <div style={{ display: "flex", gap: 12, justifyContent: "center", flexWrap: "wrap" }}>
                     <button
@@ -1072,7 +1054,7 @@ const LoginPage = ({ role: propRole, initialMode = "login" }) => {
                       style={{
                         padding: "9px 18px",
                         borderRadius: 8,
-                        background: "#1B365D",
+                        background: "var(--primary-dark)",
                         color: "#FFFFFF",
                         border: "none",
                         fontWeight: 600,
@@ -1090,8 +1072,8 @@ const LoginPage = ({ role: propRole, initialMode = "login" }) => {
                         padding: "9px 18px",
                         borderRadius: 8,
                         background: "transparent",
-                        color: "#EF4444",
-                        border: "1px solid #EF4444",
+                        color: "var(--danger-text)",
+                        border: "1px solid var(--danger-color)",
                         fontWeight: 600,
                         cursor: "pointer",
                       }}
@@ -1109,7 +1091,7 @@ const LoginPage = ({ role: propRole, initialMode = "login" }) => {
                 <>
                   {resetSuccess && (
                     <div className="login-success-banner animate-in" style={{ marginBottom: 16 }}>
-                      <CheckCircleOutlined style={{ fontSize: 16, color: "#16A34A" }} />
+                      <CheckCircleOutlined style={{ fontSize: 16, color: "var(--success-text)" }} />
                       <div>
                         <strong>Password Reset Successful!</strong>
                         <div style={{ fontSize: 12, opacity: 0.9 }}>{resetSuccess}</div>
@@ -1224,10 +1206,10 @@ const LoginPage = ({ role: propRole, initialMode = "login" }) => {
                     <div
                       className="in-card-step clickable"
                       onClick={() => switchToOtpVerification()}
-                      title="Jump to OTP Verification"
+                      title="Go to email code"
                     >
                       <span className="step-circle">2</span>
-                      <span className="step-label">Verify Email OTP</span>
+                      <span className="step-label">Confirm email</span>
                     </div>
                   </div>
 
@@ -1410,7 +1392,7 @@ const LoginPage = ({ role: propRole, initialMode = "login" }) => {
                     {/* Common: Verification Method & Phone */}
                     <div className="form-row-2">
                       <div className="form-group-custom">
-                        <label htmlFor="reg-verificationMethod">Verification Method</label>
+                        <label htmlFor="reg-verificationMethod">How to confirm your account</label>
                         <select
                           id="reg-verificationMethod"
                           name="verificationMethod"
@@ -1418,7 +1400,7 @@ const LoginPage = ({ role: propRole, initialMode = "login" }) => {
                           value={regForm.verificationMethod}
                           onChange={handleRegChange}
                         >
-                          <option value="email">Email Verification</option>
+                          <option value="email">Code by email</option>
                           <option value="ekyc">Aadhaar e-KYC</option>
                           <option value="kyc">Standard KYC</option>
                           <option value="epramaan">e-Pramaan (National SSO)</option>
@@ -1637,7 +1619,7 @@ const LoginPage = ({ role: propRole, initialMode = "login" }) => {
                           </div>
 
                           <div className="form-group-custom">
-                            <label htmlFor="reg-gender">Gender Identity</label>
+                            <label htmlFor="reg-gender">Gender</label>
                             <select
                               id="reg-gender"
                               name="gender"
@@ -1654,7 +1636,7 @@ const LoginPage = ({ role: propRole, initialMode = "login" }) => {
 
                         <div className="form-row-2">
                           <div className="form-group-custom">
-                            <label htmlFor="reg-occupation">Selectable Occupation</label>
+                            <label htmlFor="reg-occupation">Occupation</label>
                             <select
                               id="reg-occupation"
                               name="occupation"
@@ -1669,7 +1651,7 @@ const LoginPage = ({ role: propRole, initialMode = "login" }) => {
                           </div>
 
                           <div className="form-group-custom">
-                            <label htmlFor="reg-institutionOrOrganization">Affiliated Institution</label>
+                            <label htmlFor="reg-institutionOrOrganization">Institution or employer</label>
                             <input
                               id="reg-institutionOrOrganization"
                               name="institutionOrOrganization"
@@ -1690,10 +1672,10 @@ const LoginPage = ({ role: propRole, initialMode = "login" }) => {
                       type="submit"
                       disabled={isRegSubmitting || !isPwdValid || !isUsernameReady}
                       className="folder-submit-btn"
-                      style={{ background: "#2563EB" }}
+                      style={{ background: "var(--primary-color)" }}
                     >
                       {isRegSubmitting ? (
-                        <span>Registering on Ledger...</span>
+                        <span>Creating your account...</span>
                       ) : (
                         <>
                           <span>Register as {currentRoleInfo.name}</span>
@@ -1736,12 +1718,12 @@ const LoginPage = ({ role: propRole, initialMode = "login" }) => {
                     <div className="in-card-step-connector completed" />
                     <div className="in-card-step active">
                       <span className="step-circle">2</span>
-                      <span className="step-label">Registration Email OTP</span>
+                      <span className="step-label">Confirm email</span>
                     </div>
                   </div>
 
                   <div style={{ fontSize: 12, color: "var(--text-secondary)", marginBottom: 14, padding: "9px 12px", background: "rgba(37,99,235,0.06)", borderRadius: 8, border: "1px solid rgba(37,99,235,0.15)", lineHeight: 1.45 }}>
-                    ℹ️ <strong>Account Activation:</strong> This step verifies your email to complete registration. If you requested a password reset, please <button type="button" onClick={() => handleModeSwitch("login")} style={{ color: "#2563eb", fontWeight: 600, background: "none", border: "none", padding: 0, cursor: "pointer", textDecoration: "underline" }}>return to Sign In</button> and click <em>Forgot password?</em>.
+                    ℹ️ <strong>Activate your account:</strong> enter the code we emailed you. If you requested a password reset, please <button type="button" onClick={() => handleModeSwitch("login")} style={{ color: "var(--primary-color)", fontWeight: 600, background: "none", border: "none", padding: 0, cursor: "pointer", textDecoration: "underline" }}>return to Sign In</button> and click <em>Forgot password?</em>.
                   </div>
 
                   {otpState.errorMsg && (
@@ -1754,7 +1736,7 @@ const LoginPage = ({ role: propRole, initialMode = "login" }) => {
                     <div className="login-success-banner animate-in">
                       <CheckCircleOutlined style={{ fontSize: 16 }} />
                       <div>
-                        <strong>Email Identity Verified!</strong>
+                        <strong>Email confirmed</strong>
                         <div style={{ fontSize: 11, opacity: 0.85 }}>
                           Redirecting to Sign In...
                         </div>
@@ -1765,7 +1747,7 @@ const LoginPage = ({ role: propRole, initialMode = "login" }) => {
                   {/* Target Email Box */}
                   <div className="in-card-otp-email-box">
                     <div className="in-card-otp-email-info">
-                      <MailOutlined style={{ fontSize: 18, color: "#2563EB" }} />
+                      <MailOutlined style={{ fontSize: 18, color: "var(--primary-color)" }} />
                       <div style={{ minWidth: 0 }}>
                         <div
                           style={{
@@ -1795,10 +1777,10 @@ const LoginPage = ({ role: propRole, initialMode = "login" }) => {
                   <form onSubmit={handleInCardVerifyOtp} className="folder-form-content">
                     <div className="form-group-custom">
                       <label htmlFor="in-card-otp-input">
-                        Enter 6-Digit OTP <span className="req-asterisk">*</span>
+                        6-digit code <span className="req-asterisk">*</span>
                       </label>
                       <div className="input-wrapper-custom">
-                        <SafetyCertificateOutlined className="input-icon-custom" style={{ color: "#2563EB" }} />
+                        <SafetyCertificateOutlined className="input-icon-custom" style={{ color: "var(--primary-color)" }} />
                         <input
                           id="in-card-otp-input"
                           type="text"
@@ -1822,15 +1804,15 @@ const LoginPage = ({ role: propRole, initialMode = "login" }) => {
                       type="submit"
                       disabled={otpState.isVerifying || otpState.isSuccess || otpState.otp.trim().length === 0}
                       className="folder-submit-btn"
-                      style={{ background: "#2563EB" }}
+                      style={{ background: "var(--primary-color)" }}
                     >
                       {otpState.isVerifying ? (
-                        <span>Verifying OTP...</span>
+                        <span>Checking...</span>
                       ) : otpState.isSuccess ? (
                         <span>Verified!</span>
                       ) : (
                         <>
-                          <span>Verify Email OTP</span>
+                          <span>Confirm email</span>
                           <ArrowRightOutlined className="btn-arrow" />
                         </>
                       )}
@@ -1934,7 +1916,7 @@ const LoginPage = ({ role: propRole, initialMode = "login" }) => {
                       type="submit"
                       disabled={resetState.isSendingCode || !resetState.email.trim()}
                       className="folder-submit-btn"
-                      style={{ background: "#2563EB" }}
+                      style={{ background: "var(--primary-color)" }}
                     >
                       {resetState.isSendingCode ? (
                         <span>Sending Reset Code...</span>
@@ -2013,7 +1995,7 @@ const LoginPage = ({ role: propRole, initialMode = "login" }) => {
                   {/* Target Email Box */}
                   <div className="in-card-otp-email-box">
                     <div className="in-card-otp-email-info">
-                      <MailOutlined style={{ fontSize: 18, color: "#2563EB" }} />
+                      <MailOutlined style={{ fontSize: 18, color: "var(--primary-color)" }} />
                       <div style={{ minWidth: 0 }}>
                         <div
                           style={{
@@ -2047,7 +2029,7 @@ const LoginPage = ({ role: propRole, initialMode = "login" }) => {
                         6-Digit Password Reset Code (from Email) <span className="req-asterisk">*</span>
                       </label>
                       <div className="input-wrapper-custom">
-                        <SafetyCertificateOutlined className="input-icon-custom" style={{ color: "#2563EB" }} />
+                        <SafetyCertificateOutlined className="input-icon-custom" style={{ color: "var(--primary-color)" }} />
                         <input
                           id="reset-code-input"
                           type="text"
@@ -2182,7 +2164,7 @@ const LoginPage = ({ role: propRole, initialMode = "login" }) => {
                         !passwordsMatch
                       }
                       className="folder-submit-btn"
-                      style={{ background: "#2563EB" }}
+                      style={{ background: "var(--primary-color)" }}
                     >
                       {resetState.isResetting ? (
                         <span>Updating Password...</span>

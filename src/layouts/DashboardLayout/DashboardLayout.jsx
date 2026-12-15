@@ -8,6 +8,8 @@ import Sidebar from "../Sidebar/Sidebar";
 import Topbar from "../Topbar/Topbar";
 import { BreadcrumbProvider } from "../../context/BreadcrumbContext";
 import { useWebSocket } from "../../hooks/useWebSocket";
+import NotificationToaster from "../../components/NotificationToaster/NotificationToaster";
+import PageTransition from "../../components/motion/PageTransition";
 import "./DashboardLayout.css";
 
 const DashboardLayout = ({ children, title = "SSI Dashboard", role, actions, breadcrumb }) => {
@@ -19,6 +21,7 @@ const DashboardLayout = ({ children, title = "SSI Dashboard", role, actions, bre
 
   return (
     <div className="dashboard-layout">
+      <NotificationToaster />
       {/* Desktop Fixed Sidebar */}
       <Sidebar
         collapsed={collapsed}
@@ -45,7 +48,8 @@ const DashboardLayout = ({ children, title = "SSI Dashboard", role, actions, bre
       <button
         className={`sidebar-toggle ${collapsed ? "collapsed" : ""}`}
         onClick={toggle}
-        title={collapsed ? "Expand Sidebar" : "Collapse Sidebar"}
+        title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+        aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
       >
         {collapsed ? <RightOutlined /> : <LeftOutlined />}
       </button>
@@ -62,7 +66,7 @@ const DashboardLayout = ({ children, title = "SSI Dashboard", role, actions, bre
         </div>
 
         <BreadcrumbProvider value={breadcrumb || []}>
-          <div className="page-content">{children}</div>
+          <PageTransition className="page-content">{children}</PageTransition>
         </BreadcrumbProvider>
       </div>
     </div>

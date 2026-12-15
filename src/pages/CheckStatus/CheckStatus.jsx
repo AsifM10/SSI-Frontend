@@ -98,12 +98,12 @@ export default function CheckStatus() {
               style={{
                 width: 48,
                 height: 48,
-                borderRadius: 12,
+                borderRadius: 8,
                 background: "rgba(79, 70, 229, 0.1)",
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
-                color: "#4F46E5",
+                color: "var(--primary-color)",
                 fontSize: 24,
               }}
             >
@@ -128,7 +128,7 @@ export default function CheckStatus() {
             <Input
               size="large"
               placeholder="e.g. res-9081, res-8990 or contact@domain.com"
-              prefix={<SearchOutlined style={{ color: "#94a3b8" }} />}
+              prefix={<SearchOutlined style={{ color: "var(--text-muted)" }} />}
               value={reservationId}
               onChange={(e) => setReservationId(e.target.value)}
               onPressEnter={() => handleCheck()}
@@ -177,9 +177,9 @@ export default function CheckStatus() {
             {result ? (
               <Card
                 style={{
-                  borderRadius: 12,
-                  border: "1px solid var(--border-color, #e2e8f0)",
-                  background: "var(--surface-1, #ffffff)",
+                  borderRadius: 8,
+                  border: "1px solid var(--border-color, var(--border-color))",
+                  background: "var(--surface-1, var(--surface))",
                 }}
               >
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
@@ -222,7 +222,7 @@ export default function CheckStatus() {
 
                 {result.state === "approved" && (
                   <div style={{ background: "rgba(16, 185, 129, 0.05)", padding: 14, borderRadius: 8, border: "1px solid rgba(16, 185, 129, 0.2)", marginBottom: 16 }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: 8, color: "#10B981", fontWeight: 600, marginBottom: 6 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, color: "var(--success-text)", fontWeight: 600, marginBottom: 6 }}>
                       <KeyOutlined /> Organization Endorser & API Credentials Provisioned
                     </div>
                     <Text type="secondary" style={{ fontSize: 12, display: "block", marginBottom: 12 }}>
@@ -232,7 +232,7 @@ export default function CheckStatus() {
                       type="primary"
                       icon={<LoginOutlined />}
                       onClick={() => navigate("/login/issuer")}
-                      style={{ background: "#10B981", borderColor: "#10B981" }}
+                      style={{ background: "var(--success-color)", borderColor: "var(--success-color)" }}
                     >
                       Proceed to Issuer Portal Login
                     </Button>

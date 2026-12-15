@@ -13,6 +13,7 @@ import {
   clearAllNotifications,
 } from "../../store/slices/notificationsSlice";
 import "./NotificationsPage.css";
+import { stripLeadingEmoji } from "../../utils/helpers";
 
 export const NotificationsPage = () => {
   const dispatch = useDispatch();
@@ -66,14 +67,14 @@ export const NotificationsPage = () => {
       key: "title",
       width: 220,
       render: (text, record) => (
-        <span style={{ fontWeight: record.isRead ? 400 : 600 }}>{text || "Notification"}</span>
+        <span style={{ fontWeight: record.isRead ? 400 : 600 }}>{stripLeadingEmoji(text) || "Notification"}</span>
       ),
     },
     {
       title: "Message",
       dataIndex: "message",
       key: "message",
-      render: (msg) => <span style={{ color: "#475569" }}>{msg}</span>,
+      render: (msg) => <span style={{ color: "var(--text-secondary)" }}>{msg}</span>,
     },
     {
       title: "Time",
@@ -100,7 +101,7 @@ export const NotificationsPage = () => {
           <Popconfirm
             title="Delete this notification?"
             onConfirm={() => handleDelete(record.id)}
-            okText="Yes"
+            okText="Delete"
             cancelText="No"
           >
             <Button type="text" danger icon={<DeleteOutlined />} title="Delete" />
@@ -111,10 +112,10 @@ export const NotificationsPage = () => {
   ];
 
   return (
-    <DashboardLayout>
+    <DashboardLayout title="Notifications">
       <div className="notifications-page-container">
         <div className="notifications-page-header">
-          <h2>Notifications Center</h2>
+          <h2>Notifications</h2>
           <Space>
             <Button icon={<SyncOutlined />} onClick={handleRefresh}>
               Refresh
@@ -125,7 +126,7 @@ export const NotificationsPage = () => {
             <Popconfirm
               title="Clear all notifications?"
               onConfirm={handleClearAll}
-              okText="Yes"
+              okText="Clear all"
               cancelText="No"
             >
               <Button danger icon={<ClearOutlined />}>

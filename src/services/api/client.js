@@ -4,6 +4,7 @@
  */
 
 import axios from 'axios';
+import { addCamelAliases } from './caseAliases.js';
 
 // Detect API base URL from Vite environment variables or fallback to the live server
 const getBaseUrl = () => {
@@ -79,6 +80,9 @@ apiClient.interceptors.request.use(
 // Response Interceptor: Capture auth tokens, sliding session renewals, and handle 401 Session Expirations
 apiClient.interceptors.response.use(
   (response) => {
+    // The API sends snake_case names; let camelCase readers find them too (see caseAliases.js)
+    if (response.data && typeof response.data === 'object') addCamelAliases(response.data);
+
     // 1. Capture extracted auth token from proxy or sliding refresh
     const incomingToken =
       response.headers?.['x-auth-token'] ||

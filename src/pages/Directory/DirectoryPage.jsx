@@ -13,6 +13,7 @@ import {
 import DashboardLayout from "../../layouts/DashboardLayout/DashboardLayout";
 import { useAuth } from "../../context/AuthContext";
 import { directoryApi } from "../../services/api/index.js";
+import { describeApiError } from "../../utils/apiErrors";
 import "./DirectoryPage.css";
 
 export const DirectoryPage = () => {
@@ -35,36 +36,17 @@ export const DirectoryPage = () => {
     try {
       const res = await directoryApi.getIssuers();
       const list = res?.data?.results || res?.data?.issuers || res?.data || [];
-      setIssuers(Array.isArray(list) ? list : []);
+      // The API sends organization_name; keep one display name per organization
+      setIssuers(
+        (Array.isArray(list) ? list : []).map((i) => ({
+          ...i,
+          name: i.organization_name || i.organizationName || i.name || i.username || "",
+          sector: i.sector || "",
+        }))
+      );
     } catch (err) {
-      console.warn("Failed to fetch issuers:", err);
-      // Fallback synthetic catalog for discovery demonstration
-      setIssuers([
-        {
-          id: "issuer-university-1",
-          name: "National Technical University",
-          organization: "Ministry of Education",
-          did: "did:indy:sovrin:LVU4i9VRJQhfQqtTvTcpZh",
-          schemas: ["student_id_card:1.0", "engineering_degree:1.0"],
-          isAccredited: true,
-        },
-        {
-          id: "issuer-gov-transport",
-          name: "Regional Transport Authority",
-          organization: "Department of Motor Vehicles",
-          did: "did:indy:sovrin:Tr4n5p0rtD1d987654321",
-          schemas: ["driving_license:1.0", "vehicle_registration:1.0"],
-          isAccredited: true,
-        },
-        {
-          id: "issuer-health-corp",
-          name: "Universal Health Trust",
-          organization: "National Health Mission",
-          did: "did:indy:sovrin:H3althTrU5tD1d12345678",
-          schemas: ["health_insurance_card:1.0", "vaccination_certificate:1.0"],
-          isAccredited: true,
-        },
-      ]);
+      setIssuers([]);
+      message.error(describeApiError(err, "The list of issuing organizations could not be loaded"));
     } finally {
       setLoading(false);
     }
@@ -80,9 +62,9 @@ export const DirectoryPage = () => {
       await directoryApi.connectToIssuer(issuer.id, {
         alias: `Connection to ${issuer.name || issuer.organization || "Issuer"}`,
       });
-      message.success(`Connection invitation initiated with ${issuer.name || "Issuer"}`);
+      message.success(`Connection request sent to ${issuer.name || "the organization"}`);
     } catch (err) {
-      message.error(err?.message || "Failed to initiate connection to issuer");
+      message.error(err?.message || "The connection request could not be sent");
     } finally {
       setConnectingId(null);
     }
@@ -115,28 +97,28 @@ export const DirectoryPage = () => {
   });
 
   return (
-    <DashboardLayout>
+    <DashboardLayout title="Issuing organizations">
       <div className="directory-page-container">
         <div className="directory-header">
           <div className="directory-header-meta">
             <div className="directory-header-title-row">
-              <h2>Accredited Issuer Directory</h2>
+              <h2>Issuing organizations</h2>
               <Tag color={isVerifier ? "cyan" : "blue"} className="directory-role-badge">
-                {isVerifier ? "Verifier Authority Portal" : "Digital Wallet Holder Portal"}
+                {isVerifier ? "Verifying organization" : "My Digital ID"}
               </Tag>
             </div>
             <p className="directory-header-description">
               {isVerifier
-                ? "Discover accredited authorities, inspect verifiable credential schemas, and establish trust connections for claim verification."
-                : "Browse accredited credential issuers across government, education, and enterprise ecosystems. Connect your digital wallet directly to apply for and receive verified credentials."}
+                ? "See which organizations issue documents, and the kinds of documents they issue."
+                : "Find organizations that issue digital documents, such as universities and government offices. Connect to one to ask for a document."}
             </p>
           </div>
 
           <div className="directory-controls">
             <Input
               className="directory-search-bar"
-              prefix={<SearchOutlined style={{ color: "#94a3b8" }} />}
-              placeholder="Search by issuer name, schema, or DID..."
+              prefix={<SearchOutlined style={{ color: "var(--text-muted)" }} />}
+              placeholder="Search by organization or document"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               allowClear
@@ -160,8 +142,8 @@ export const DirectoryPage = () => {
             <Empty
               description={
                 searchTerm
-                  ? `No accredited issuers found matching "${searchTerm}"`
-                  : "No accredited issuers registered yet in the directory."
+                  ? `No organizations match "${searchTerm}"`
+                  : "No organizations are listed yet."
               }
             />
           </div>
@@ -191,19 +173,20 @@ export const DirectoryPage = () => {
                     onClick={() => handleConnect(issuer)}
                     className="directory-action-btn directory-action-primary"
                   >
-                    {isVerifier ? "Establish Trust Connection" : "Connect Wallet"}
+                    Connect
                   </Button>,
                 ]}
               >
                 <div className="directory-card-header">
                   <Avatar
-                    size={46}
+                    size={40}
+                    shape="square"
                     icon={<BankOutlined />}
                     className="directory-card-avatar"
                   />
                   <div className="directory-card-info">
                     <div className="directory-card-title">
-                      {issuer.name || issuer.organization || "Accredited Issuer"}
+                      {issuer.name || "Issuing organization"}
                     </div>
                     <div className="directory-card-badges">
                       {issuer.isAccredited && (
@@ -211,20 +194,18 @@ export const DirectoryPage = () => {
                           Accredited
                         </Tag>
                       )}
-                      {issuer.organization && issuer.name && (
-                        <span className="directory-card-org">{issuer.organization}</span>
-                      )}
+                      {issuer.sector && <span className="directory-card-org">{issuer.sector}</span>}
                     </div>
                   </div>
                 </div>
 
                 <div className="directory-card-did" title={issuer.did || ""}>
-                  <span className="did-label">DID:</span> {issuer.did || "did:indy:sovrin:..."}
+                  <span className="did-label">DID:</span> {issuer.did || "Not published yet"}
                 </div>
 
                 <div className="directory-schemas-list">
                   <div className="directory-schemas-heading">
-                    Offered Credential Schemas:
+                    Documents offered:
                   </div>
                   <div className="directory-schemas-tags">
                     {(issuer.schemas || []).map((schema, idx) => (
@@ -241,7 +222,7 @@ export const DirectoryPage = () => {
 
         {/* Schemas Detail Modal */}
         <Modal
-          title={`Credential Schemas: ${selectedIssuer?.name || "Issuer"}`}
+          title={`Documents from ${selectedIssuer?.name || "this organization"}`}
           open={schemasModalVisible}
           onCancel={() => setSchemasModalVisible(false)}
           maskClosable={true}
@@ -270,7 +251,7 @@ export const DirectoryPage = () => {
                 if (selectedIssuer) handleConnect(selectedIssuer);
               }}
             >
-              {isVerifier ? "Establish Trust Connection" : "Connect Wallet"}
+              Connect
             </Button>,
           ]}
         >
@@ -284,12 +265,12 @@ export const DirectoryPage = () => {
               renderItem={(item) => (
                 <List.Item>
                   <List.Item.Meta
-                    avatar={<FileTextOutlined style={{ fontSize: 20, color: "#2563eb" }} />}
+                    avatar={<FileTextOutlined style={{ fontSize: 20, color: "var(--primary-color)" }} />}
                     title={typeof item === "string" ? item : item.name || item.schema_id}
                     description={
                       typeof item === "object" && item.attributes
-                        ? `Disclosable Attributes: ${item.attributes.join(", ")}`
-                        : "Ready for digital issuance & zero-knowledge proofs via Aries RFC 0453"
+                        ? `Details: ${item.attributes.join(", ")}`
+                        : "Available to issue"
                     }
                   />
                 </List.Item>

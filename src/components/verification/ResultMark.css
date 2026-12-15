@@ -1,0 +1,23 @@
+.rmark {
+  flex-shrink: 0;
+}
+
+.rmark-fill {
+  stroke: none;
+}
+
+.rmark-ring,
+.rmark-sign {
+  fill: none;
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.rmark--ok .rmark-fill { fill: var(--ok-soft); }
+.rmark--ok .rmark-ring,
+.rmark--ok .rmark-sign { stroke: var(--ok); }
+
+.rmark--bad .rmark-fill { fill: var(--bad-soft); }
+.rmark--bad .rmark-ring,
+.rmark--bad .rmark-sign { stroke: var(--bad); }

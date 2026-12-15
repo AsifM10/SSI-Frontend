@@ -8,7 +8,13 @@ export const fetchNotifications = createAsyncThunk(
     try {
       const res = await notificationsApi.getNotifications(params);
       const list = res?.data?.results || res?.data?.notifications || res?.data || res?.results || [];
-      return Array.isArray(list) ? list : [];
+      if (!Array.isArray(list)) return [];
+      // The API names fields in snake_case (is_read, created_at).
+      return list.map((n) => ({
+        ...n,
+        isRead: Boolean(n.isRead ?? n.is_read),
+        createdAt: n.createdAt || n.created_at,
+      }));
     } catch (err) {
       return rejectWithValue(err.message || "Failed to fetch notifications");
     }
@@ -72,6 +78,7 @@ const notificationsSlice = createSlice({
   平: {},
   initialState: {
     items: [],
+    loaded: false,
     loading: false,
     error: null,
   },
@@ -95,11 +102,13 @@ const notificationsSlice = createSlice({
     builder
       // Fetch
       .addCase(fetchNotifications.pending, (state) => {
-        state.loading = true;
+        // Background refreshes must not blank the list behind a spinner.
+        state.loading = !state.loaded;
         state.error = null;
       })
       .addCase(fetchNotifications.fulfilled, (state, action) => {
         state.loading = false;
+        state.loaded = true;
         state.items = action.payload;
       })
       .addCase(fetchNotifications.rejected, (state, action) => {
@@ -135,6 +144,7 @@ export const { addNotification } = notificationsSlice.actions;
 export const selectNotifications = (state) => state.notifications.items;
 export const selectUnreadNotificationsCount = (state) =>
   state.notifications.items.filter((n) => !n.isRead).length;
+export const selectNotificationsLoaded = (state) => state.notifications.loaded;
 export const selectNotificationsLoading = (state) => state.notifications.loading;
 
 export default notificationsSlice.reducer;

@@ -146,7 +146,7 @@ const ForgotPasswordModal = ({ open, onClose }) => {
         <div className="modal-header">
           <h2>
             {step === STEP_EMAIL && "Forgot Password"}
-            {step === STEP_OTP && "Enter OTP"}
+            {step === STEP_OTP && "Enter the code"}
             {step === STEP_RESET && "Reset Password"}
           </h2>
           <button className="close-btn" onClick={handleClose}>
@@ -194,13 +194,13 @@ const ForgotPasswordModal = ({ open, onClose }) => {
             {step === STEP_OTP && (
               <div className="fp-body">
                 <p className="fp-subtitle">
-                  Enter the OTP sent to your email to verify your identity.
+                  Enter the 6-digit code we sent to your email.
                 </p>
                 <div className="input-wrapper">
                   <LockOutlined className="input-icon" />
                   <input
                     type="number"
-                    placeholder="OTP"
+                    placeholder="6-digit code"
                     maxLength="6"
                     value={otp}
                     onChange={(e) => setOtp(e.target.value)}

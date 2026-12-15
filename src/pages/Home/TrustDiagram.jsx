@@ -46,17 +46,17 @@ const TrustDiagram = ({ activeRole, onSelectRole, interactive = false }) => {
           </filter>
 
           <filter id="nodeShadow" x="-30%" y="-20%" width="160%" height="160%">
-            <feDropShadow dx="0" dy="8" stdDeviation="10" floodColor="#0F172A" floodOpacity="0.08" />
-            <feDropShadow dx="0" dy="2" stdDeviation="3" floodColor="#0F172A" floodOpacity="0.04" />
+            <feDropShadow dx="0" dy="8" stdDeviation="10" floodColor="var(--text-primary)" floodOpacity="0.08" />
+            <feDropShadow dx="0" dy="2" stdDeviation="3" floodColor="var(--text-primary)" floodOpacity="0.04" />
           </filter>
 
           <filter id="nodeShadowActive" x="-40%" y="-30%" width="180%" height="180%">
-            <feDropShadow dx="0" dy="10" stdDeviation="12" floodColor="#2563EB" floodOpacity="0.25" />
-            <feDropShadow dx="0" dy="3" stdDeviation="4" floodColor="#2563EB" floodOpacity="0.15" />
+            <feDropShadow dx="0" dy="10" stdDeviation="12" floodColor="var(--primary-color)" floodOpacity="0.25" />
+            <feDropShadow dx="0" dy="3" stdDeviation="4" floodColor="var(--primary-color)" floodOpacity="0.15" />
           </filter>
 
           <filter id="centerShadow" x="-30%" y="-30%" width="160%" height="160%">
-            <feDropShadow dx="0" dy="12" stdDeviation="16" floodColor="#1E3A8A" floodOpacity="0.12" />
+            <feDropShadow dx="0" dy="12" stdDeviation="16" floodColor="var(--primary-color)" floodOpacity="0.12" />
           </filter>
         </defs>
 
@@ -195,7 +195,7 @@ const TrustDiagram = ({ activeRole, onSelectRole, interactive = false }) => {
             fontWeight={activeRole === "issuer" ? "800" : "700"}
             fontFamily="system-ui, sans-serif"
           >
-            Issuer
+            Issuing
           </text>
         </g>
 
@@ -226,7 +226,7 @@ const TrustDiagram = ({ activeRole, onSelectRole, interactive = false }) => {
             fontWeight={activeRole === "holder" ? "800" : "700"}
             fontFamily="system-ui, sans-serif"
           >
-            Holder
+            Individual
           </text>
         </g>
 
@@ -257,7 +257,7 @@ const TrustDiagram = ({ activeRole, onSelectRole, interactive = false }) => {
             fontWeight={activeRole === "verifier" ? "800" : "700"}
             fontFamily="system-ui, sans-serif"
           >
-            Verifier
+            Verifying
           </text>
         </g>
 

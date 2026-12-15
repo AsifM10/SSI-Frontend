@@ -65,7 +65,7 @@ export const IntakePreviewModal = ({ open, visible, onClose, schema }) => {
     <Modal
       title={
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <EyeOutlined style={{ color: "#2563eb" }} />
+          <EyeOutlined style={{ color: "var(--primary-color)" }} />
           <span>Intake Form Preview: {schema?.name || "Schema"}</span>
         </div>
       }

@@ -60,15 +60,15 @@ export const ENDPOINTS = {
   ISSUER: {
     DASHBOARD_STATS: '/issuer/dashboard/stats',
     SCHEMAS: '/issuer/schemas',
-    SCHEMAS_RECORDED: '/issuer/schemas/recorded',
-    SCHEMAS_CREATED: '/issuer/schemas/created',
+    SCHEMAS_RECORDED: '/issuer/schemas',
+    SCHEMAS_CREATED: '/issuer/schemas',
     SCHEMA_RECORDED_ITEM: (schemaId) => `/issuer/schemas/${encodeURIComponent(schemaId)}`,
     SCHEMA_ITEM: (schemaId) => `/issuer/schemas/${encodeURIComponent(schemaId)}`,
     ANONCREDS_SCHEMAS: '/issuer/schemas',
     ANONCREDS_SCHEMA_ITEM: (schemaId) => `/issuer/schemas/${encodeURIComponent(schemaId)}`,
     CREDENTIAL_DEFINITIONS: '/issuer/credential-definitions',
-    CREDENTIAL_DEFINITIONS_RECORDED: '/issuer/credential-definitions/recorded',
-    CREDENTIAL_DEFINITIONS_CREATED: '/issuer/credential-definitions/created',
+    CREDENTIAL_DEFINITIONS_RECORDED: '/issuer/credential-definitions',
+    CREDENTIAL_DEFINITIONS_CREATED: '/issuer/credential-definitions',
     CREDENTIAL_DEFINITION_RECORDED_ITEM: (credDefId) => `/issuer/credential-definitions/${encodeURIComponent(credDefId)}`,
     CREDENTIAL_DEFINITION_ITEM: (credDefId) => `/issuer/credential-definitions/${encodeURIComponent(credDefId)}`,
     DEPRECATE_CRED_DEF: (credDefId) => `/issuer/credential-definitions/${encodeURIComponent(credDefId)}/deprecate`,
@@ -112,6 +112,7 @@ export const ENDPOINTS = {
   HOLDER: {
     DASHBOARD_STATS: '/holder/dashboard/stats',
     CREDENTIALS: '/holder/credentials',
+    CREDENTIAL_LOCATIONS: '/holder/credentials/all',
     CREDENTIAL_ITEM: (credentialId) => `/holder/credentials/${credentialId}`,
     OFFERS: '/holder/credentials/offers',
     OFFER_ITEM: (credExId) => `/holder/credentials/offers/${credExId}`,
@@ -151,7 +152,8 @@ export const ENDPOINTS = {
     VERIFICATIONS: '/verifier/verifications',
     VERIFICATION_ITEM: (id) => `/verifier/verifications/${id}`,
     VERIFICATION_VERIFY: (id) => `/verifier/verifications/${id}/verify`,
-    VERIFICATION_REJECT: (id) => `/verifier/verifications/${id}/reject`,
+    // Rejecting shared details closes the request (problem report to the person) and removes the values
+    VERIFICATION_REJECT: (id) => `/verifier/verifications/${id}/cancel`,
     VERIFICATION_CLAIMS: (id) => `/verifier/verifications/${id}/claims`,
     VERIFICATION_WAIT_RESULT: (id) => `/verifier/verifications/${id}/wait-result`,
     PROOF_EXCHANGES: '/verifier/verifications',
@@ -166,6 +168,9 @@ export const ENDPOINTS = {
     QR_VERIFICATION_REQUEST: '/verifier/qr/verification-request',
     QR_RECORDS: '/verifier/qr/records',
     QR_RECORD_RESULTS: (inviMsgId) => `/verifier/qr/records/${inviMsgId}`,
+    PLUGINS: '/verifier/plugins',
+    PLUGIN_ITEM: (pluginId) => `/verifier/plugins/${encodeURIComponent(pluginId)}`,
+    PLUGIN_KEYS: (pluginId) => `/verifier/plugins/${encodeURIComponent(pluginId)}/keys`,
   },
 
   // Connections (Shared across roles)
@@ -227,6 +232,7 @@ export const ENDPOINTS = {
     STATUS_READY: '/server/status/ready',
     PLUGINS: '/server/plugins',
     CONFIG: '/server/config',
+    HEALTH: '/server/health',
   },
 };
 

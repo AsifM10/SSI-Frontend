@@ -157,12 +157,12 @@ export default function ViewTemplateModal({ open, visible, onClose, schema, cred
 
   const copyToClipboard = (text, label = "Item") => {
     navigator.clipboard?.writeText(text);
-    message.success(`${label} copied to clipboard!`);
+    message.success(`${label} copied`);
   };
 
   const copyAllAttributes = () => {
     navigator.clipboard?.writeText(resolvedAttributes.join(", "));
-    message.success("All attributes copied to clipboard!");
+    message.success("All details copied");
   };
 
   const rawJsonContent = JSON.stringify(
@@ -188,11 +188,11 @@ export default function ViewTemplateModal({ open, visible, onClose, schema, cred
     <Modal
       title={
         <div className="schema-title-wrapper">
-          <FileTextOutlined style={{ color: "#2563EB", fontSize: 20 }} />
+          <FileTextOutlined style={{ color: "var(--primary-color)", fontSize: 20 }} />
           <div>
-            <span className="schema-header-title">Credential Schema & Template Details</span>
-            <div style={{ fontSize: 12, fontWeight: 400, color: "#64748b" }}>
-              Indy / AnonCreds 1.0 Cryptographic Ledger Schema & Credential Definition
+            <span className="schema-header-title">Document template</span>
+            <div style={{ fontSize: 12, fontWeight: 400, color: "var(--text-muted)" }}>
+              The details this kind of document holds
             </div>
           </div>
         </div>
@@ -219,18 +219,18 @@ export default function ViewTemplateModal({ open, visible, onClose, schema, cred
         <div className="schema-section-card">
           <div className="schema-section-header">
             <span className="schema-section-title">
-              <ApartmentOutlined style={{ color: "#2563eb" }} />
+              <ApartmentOutlined style={{ color: "var(--primary-color)" }} />
               1. Basic Information
             </span>
-            <Tag color="success" icon={<CheckCircleFilled />} style={{ borderRadius: 12, fontWeight: 600 }}>
-              REGISTERED ON LEDGER
+            <Tag color="success" icon={<CheckCircleFilled />} style={{ borderRadius: 8, fontWeight: 600 }}>
+              READY
             </Tag>
           </div>
           <div className="schema-section-content">
             <div className="schema-basic-grid">
               <div className="schema-info-item">
-                <span className="schema-info-label">Schema Name</span>
-                <span className="schema-info-value" style={{ fontSize: 15, color: "#1e3a8a" }}>
+                <span className="schema-info-label">Template name</span>
+                <span className="schema-info-value" style={{ fontSize: 15, color: "var(--primary-color)" }}>
                   {schemaName}
                 </span>
               </div>
@@ -245,16 +245,16 @@ export default function ViewTemplateModal({ open, visible, onClose, schema, cred
               </div>
 
               <div className="schema-info-item" style={{ gridColumn: "1 / -1" }}>
-                <span className="schema-info-label">Schema ID</span>
+                <span className="schema-info-label">Template reference</span>
                 <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 2 }}>
-                  <Text code copyable style={{ fontSize: 12, wordBreak: "break-all", background: "#f1f5f9", display: "block", width: "100%", padding: "4px 8px", borderRadius: 6 }}>
+                  <Text code copyable style={{ fontSize: 12, wordBreak: "break-all", background: "var(--surface-2)", display: "block", width: "100%", padding: "4px 8px", borderRadius: 6 }}>
                     {schemaId || "N/A"}
                   </Text>
                 </div>
               </div>
 
               <div className="schema-info-item" style={{ gridColumn: "1 / -1" }}>
-                <span className="schema-info-label">Credential Definition ID</span>
+                <span className="schema-info-label">Issuing setup reference</span>
                 <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 2, flexWrap: "wrap" }}>
                   <Text
                     code
@@ -262,8 +262,8 @@ export default function ViewTemplateModal({ open, visible, onClose, schema, cred
                     style={{
                       fontSize: 12,
                       wordBreak: "break-all",
-                      background: effectiveCredDefId ? "#f0fdf4" : "#fef2f2",
-                      color: effectiveCredDefId ? "#166534" : "#991b1b",
+                      background: effectiveCredDefId ? "var(--success-bg)" : "var(--danger-bg)",
+                      color: effectiveCredDefId ? "var(--success-color)" : "var(--danger-color)",
                       border: effectiveCredDefId ? "1px solid #bbf7d0" : "1px dashed #fecaca",
                       display: "block",
                       width: "100%",
@@ -271,15 +271,15 @@ export default function ViewTemplateModal({ open, visible, onClose, schema, cred
                       borderRadius: 6,
                     }}
                   >
-                    {effectiveCredDefId || "Not Registered Yet on Ledger"}
+                    {effectiveCredDefId || "Not set up for issuing yet"}
                   </Text>
                   {effectiveCredDefId && (
                     <div style={{ display: "flex", gap: 6, marginTop: 4 }}>
-                      <Tag color="green" style={{ fontSize: 11, borderRadius: 10, fontWeight: 600 }}>
-                        CL Public Keys Anchored
+                      <Tag color="green" style={{ fontSize: 11, borderRadius: 8, fontWeight: 600 }}>
+                        Ready for issuing
                       </Tag>
                       {credDefTag && (
-                        <Tag color="purple" style={{ fontSize: 11, borderRadius: 10, fontWeight: 600 }}>
+                        <Tag style={{ fontSize: 11, borderRadius: 8, fontWeight: 600 }}>
                           Tag: {credDefTag}
                         </Tag>
                       )}
@@ -289,13 +289,13 @@ export default function ViewTemplateModal({ open, visible, onClose, schema, cred
               </div>
 
               <div className="schema-info-item" style={{ gridColumn: "1 / -1" }}>
-                <span className="schema-info-label">Issuer Sovereign DID</span>
+                <span className="schema-info-label">Organization ID address</span>
                 <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 2 }}>
-                  <Text code copyable style={{ fontSize: 12, color: "#0369a1", background: "#f0f9ff", padding: "4px 8px", borderRadius: 6 }}>
+                  <Text code copyable style={{ fontSize: 12, color: "#0369a1", background: "var(--primary-light)", padding: "4px 8px", borderRadius: 6 }}>
                     {formattedIssuerDid}
                   </Text>
-                  <Tag color="cyan" style={{ fontSize: 11, borderRadius: 10 }}>
-                    Sov Ledger Public DID
+                  <Tag style={{ fontSize: 11, borderRadius: 8 }}>
+                    Public
                   </Tag>
                 </div>
               </div>
@@ -309,7 +309,7 @@ export default function ViewTemplateModal({ open, visible, onClose, schema, cred
         <div className="schema-section-card attributes-prominent-card">
           <div className="schema-section-header attributes-prominent-header">
             <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-              <FieldStringOutlined style={{ color: "#2563eb", fontSize: 17 }} />
+              <FieldStringOutlined style={{ color: "var(--primary-color)", fontSize: 17 }} />
               <span className="schema-section-title attributes-prominent-title">
                 2. Credential Attributes
               </span>
@@ -325,9 +325,9 @@ export default function ViewTemplateModal({ open, visible, onClose, schema, cred
                   type="text"
                   icon={<CopyOutlined />}
                   onClick={copyAllAttributes}
-                  style={{ color: "#2563eb", fontWeight: 600 }}
+                  style={{ color: "var(--primary-color)", fontWeight: 600 }}
                 >
-                  Copy All
+                  Copy all
                 </Button>
               )}
             </Space>
@@ -337,8 +337,8 @@ export default function ViewTemplateModal({ open, visible, onClose, schema, cred
             {/* Quick search filter for attributes */}
             {resolvedAttributes.length > 4 && (
               <Input
-                placeholder="Filter attributes by name..."
-                prefix={<SearchOutlined style={{ color: "#94a3b8" }} />}
+                placeholder="Search details"
+                prefix={<SearchOutlined style={{ color: "var(--text-muted)" }} />}
                 value={attributeFilter}
                 onChange={(e) => setAttributeFilter(e.target.value)}
                 style={{ borderRadius: 8, marginBottom: 12 }}
@@ -348,9 +348,9 @@ export default function ViewTemplateModal({ open, visible, onClose, schema, cred
 
             {loadingDetails ? (
               <div style={{ textAlign: "center", padding: "24px 0" }}>
-                <Spin indicator={<SyncOutlined spin style={{ fontSize: 24, color: "#2563eb" }} />} />
-                <div style={{ marginTop: 8, fontSize: 13, color: "#64748b" }}>
-                  Querying Indy ledger for complete attribute list...
+                <Spin indicator={<SyncOutlined spin style={{ fontSize: 24, color: "var(--primary-color)" }} />} />
+                <div style={{ marginTop: 8, fontSize: 13, color: "var(--text-muted)" }}>
+                  Loading the details...
                 </div>
               </div>
             ) : resolvedAttributes.length === 0 ? (
@@ -358,13 +358,13 @@ export default function ViewTemplateModal({ open, visible, onClose, schema, cred
                 style={{
                   textAlign: "center",
                   padding: "20px 12px",
-                  background: "#f8fafc",
+                  background: "var(--surface-hover)",
                   borderRadius: 8,
-                  border: "1px dashed #cbd5e1",
+                  border: "1px dashed var(--border-hover)",
                 }}
               >
-                <div style={{ fontSize: 13, color: "#64748b", marginBottom: 8 }}>
-                  No attributes loaded for this schema yet.
+                <div style={{ fontSize: 13, color: "var(--text-muted)", marginBottom: 8 }}>
+                  No details loaded for this template yet.
                 </div>
                 <Button
                   size="small"
@@ -382,7 +382,7 @@ export default function ViewTemplateModal({ open, visible, onClose, schema, cred
                       .finally(() => setLoadingDetails(false));
                   }}
                 >
-                  Fetch from Ledger
+                  Load details
                 </Button>
               </div>
             ) : (
@@ -395,11 +395,11 @@ export default function ViewTemplateModal({ open, visible, onClose, schema, cred
                         <span className="attribute-name-text">{attr}</span>
                       </Tooltip>
                     </div>
-                    <Tooltip title="Copy attribute name">
+                    <Tooltip title="Copy detail name">
                       <Button
                         type="text"
                         size="small"
-                        icon={<CopyOutlined style={{ fontSize: 12, color: "#94a3b8" }} />}
+                        icon={<CopyOutlined style={{ fontSize: 12, color: "var(--text-muted)" }} />}
                         onClick={() => copyToClipboard(attr, `Attribute '${attr}'`)}
                         style={{ width: 22, height: 22, minWidth: 22, padding: 0 }}
                       />
@@ -417,12 +417,12 @@ export default function ViewTemplateModal({ open, visible, onClose, schema, cred
         <div className="schema-section-card">
           <div className="schema-section-header">
             <span className="schema-section-title">
-              <CodeOutlined style={{ color: "#475569" }} />
+              <CodeOutlined style={{ color: "var(--text-secondary)" }} />
               3. Advanced Information & Technical Metadata
             </span>
             <Space>
               <Text type="secondary" style={{ fontSize: 12 }}>
-                Raw JSON
+                Technical data
               </Text>
               <Switch size="small" checked={showJson} onChange={setShowJson} />
             </Space>
@@ -436,8 +436,8 @@ export default function ViewTemplateModal({ open, visible, onClose, schema, cred
                     size="small"
                     type="text"
                     icon={<CopyOutlined />}
-                    onClick={() => copyToClipboard(rawJsonContent, "Raw Schema JSON")}
-                    style={{ color: "#2563eb" }}
+                    onClick={() => copyToClipboard(rawJsonContent, "Technical data")}
+                    style={{ color: "var(--primary-color)" }}
                   >
                     Copy JSON
                   </Button>
@@ -447,25 +447,25 @@ export default function ViewTemplateModal({ open, visible, onClose, schema, cred
             ) : (
               <div>
                 <div className="ledger-meta-row">
-                  <span style={{ color: "#64748b" }}>Cryptographic Architecture</span>
-                  <span style={{ fontWeight: 600, color: "#0f172a" }}>AnonCreds 1.0 (Indy CL-Signature)</span>
+                  <span style={{ color: "var(--text-muted)" }}>Signature type</span>
+                  <span style={{ fontWeight: 600, color: "var(--text-primary)" }}>AnonCreds 1.0 (Indy CL-Signature)</span>
                 </div>
                 <div className="ledger-meta-row">
-                  <span style={{ color: "#64748b" }}>Distributed Ledger Anchor</span>
-                  <span style={{ fontWeight: 600, color: "#0284c7" }}>
+                  <span style={{ color: "var(--text-muted)" }}>Network</span>
+                  <span style={{ fontWeight: 600, color: "var(--primary-color)" }}>
                     <GlobalOutlined style={{ marginRight: 4 }} />
-                    CDAC-SSI Genesis Node
+                    C-DAC SSI network
                   </span>
                 </div>
                 {seqNo && (
                   <div className="ledger-meta-row">
-                    <span style={{ color: "#64748b" }}>Ledger Transaction Sequence (seqNo)</span>
-                    <span style={{ fontWeight: 600, color: "#0f172a" }}>#{seqNo}</span>
+                    <span style={{ color: "var(--text-muted)" }}>Network record number</span>
+                    <span style={{ fontWeight: 600, color: "var(--text-primary)" }}>#{seqNo}</span>
                   </div>
                 )}
                 <div className="ledger-meta-row">
-                  <span style={{ color: "#64748b" }}>Signature Protocol</span>
-                  <span style={{ fontWeight: 600, color: "#0f172a" }}>ed25519 / Camenisch-Lysyanskaya</span>
+                  <span style={{ color: "var(--text-muted)" }}>Signature method</span>
+                  <span style={{ fontWeight: 600, color: "var(--text-primary)" }}>ed25519 / Camenisch-Lysyanskaya</span>
                 </div>
               </div>
             )}

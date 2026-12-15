@@ -152,7 +152,7 @@ export default function CredentialDetailsModal({ open, visible, onClose, credent
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <SafetyCertificateOutlined
             style={{
-              color: isRevoked || isRejected ? "#ef4444" : isAccepted ? "#10B981" : "#f59e0b",
+              color: isRevoked || isRejected ? "var(--danger-color)" : isAccepted ? "var(--success-color)" : "var(--warning-color)",
             }}
           />
           <span>Verifiable Credential Claims & Inspection</span>
@@ -224,20 +224,20 @@ export default function CredentialDetailsModal({ open, visible, onClose, credent
       {showJson ? (
         <Card
           size="small"
-          style={{ background: "#0f172a", borderRadius: 8, border: "1px solid #1e293b" }}
+          style={{ background: "var(--surface)", borderRadius: 8, border: "1px solid var(--border-color)" }}
           extra={
             <Button
               size="small"
               type="text"
               icon={<CopyOutlined />}
               onClick={() => navigator.clipboard.writeText(rawJson)}
-              style={{ color: "#94a3b8" }}
+              style={{ color: "var(--text-muted)" }}
             >
               Copy JSON
             </Button>
           }
         >
-          <pre style={{ color: "#38bdf8", fontSize: 12, margin: 0, maxHeight: 380, overflow: "auto" }}>
+          <pre style={{ color: "var(--primary-color)", fontSize: 12, margin: 0, maxHeight: 380, overflow: "auto" }}>
             {rawJson}
           </pre>
         </Card>

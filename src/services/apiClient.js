@@ -892,7 +892,9 @@ export const issuerService = {
 
         const isRevoked =
           cleanState === "deleted" ||
-          cleanState === "revoked" ||
+          // The backend reports "credential-revoked" and sets revoked_at
+          cleanState.endsWith("revoked") ||
+          Boolean(r.revoked_at || item?.revoked_at) ||
           r.revoked === true ||
           item?.revoked === true ||
           r.revocationStatus === "revoked" ||
@@ -1225,6 +1227,8 @@ export const issuerService = {
       return {
         success: false,
         message: errMsg,
+        code: err?.code,
+        status: err?.status,
       };
     }
   },
@@ -1422,6 +1426,34 @@ export const deduplicateCredentials = (list) => {
 };
 
 const storedCredExIds = new Set();
+
+/** Holder side of a proof exchange, in words a holder understands. */
+const holderProofStatus = (p) => {
+  const s = String(p?.state || "request_received").toLowerCase().replace(/-/g, "_");
+  if (s === "request_received") return "action_needed";
+  if (s === "presentation_sent") return "sent";
+  if (s === "done") return p?.verified === false || p?.verified === "false" ? "not_accepted" : "completed";
+  if (["abandoned", "declined", "rejected", "deleted"].includes(s)) return "declined";
+  return "pending";
+};
+
+/** Holder side of a credential exchange; takes the hyphenated state. */
+const holderOfferStatus = (s) => {
+  if (s === "offer-received" || s === "") return "action_needed";
+  if (s === "credential-received") return "store";
+  if (s === "request-sent" || s === "proposal-sent") return "waiting";
+  if (s === "done" || s === "credential-acked") return "completed";
+  if (["abandoned", "declined", "rejected", "deleted", "credential-revoked"].includes(s)) return "declined";
+  return "waiting";
+};
+
+const HOLDER_OFFER_LABELS = {
+  action_needed: "Offer received",
+  store: "Ready to save",
+  waiting: "Waiting for the organization",
+  completed: "Completed",
+  declined: "Declined or cancelled",
+};
 
 export const holderService = {
   getDID: async () => {
@@ -1658,14 +1690,8 @@ export const holderService = {
 
         const dateCreated = o.created_at || o.createdAt || new Date().toISOString();
         const cleanState = String(o.state || "").toLowerCase().replace(/_/g, "-");
-        const displayStatus =
-          cleanState === "offer-received"
-            ? "Offer Received"
-            : cleanState === "credential-received"
-              ? "Credential Ready to Store"
-              : cleanState === "done" || cleanState === "credential-acked"
-                ? "Completed"
-                : o.state || "Offer Received";
+        const offerStatus = holderOfferStatus(cleanState);
+        const displayStatus = HOLDER_OFFER_LABELS[offerStatus];
 
         return {
           id,
@@ -1684,6 +1710,8 @@ export const holderService = {
           senderDid: issuerDid,
           comment,
           display_status: displayStatus,
+          status: offerStatus,
+          status_reason: o.error_msg || null,
           state: o.state || cleanState,
           attributes: attrsObj,
           raw_attributes: attrsObj,
@@ -1908,7 +1936,9 @@ export const holderService = {
           verifierDid,
           purpose: p.comment || presReq.name || "Proof verification requested",
           state: p.state || "request_received",
-          status: p.state === "presentation_sent" || p.state === "done" ? "presented" : "pending",
+          // Agent states come hyphenated (request-received) or underscored
+          status: holderProofStatus(p),
+          status_reason: p.error_msg || null,
           requestedAttributes: uniqueAttrs,
           requestedPredicates: reqPreds,
           referentMap,
@@ -2694,10 +2724,21 @@ export const verifierService = {
         const isRejected = stateStr === "abandoned" || stateStr === "rejected" || stateStr === "failed";
         const isReceived = stateStr === "presentation_received";
         const isVerified = verified || stateStr === "verified";
-        const rejectionReason = v.error_msg || v.rejection_reason || (isRejected ? "Rejected by holder" : null);
+        // Finished but not verified: the proof failed its checks (for example a revoked credential)
+        const isFailedCheck = stateStr === "done" && !verified;
+        const rejectionReason =
+          v.error_msg ||
+          v.rejection_reason ||
+          (isFailedCheck
+            ? "The proof did not pass the checks (for example, a revoked credential)"
+            : isRejected
+              ? "Declined or cancelled by the holder"
+              : null);
 
         const computedState = isRejected
           ? "rejected"
+          : isFailedCheck
+          ? "not_verified"
           : isReceived
           ? "presentation_received"
           : isVerified
@@ -3453,113 +3494,40 @@ export const adminService = {
     return { success: true };
   },
 
+  // Agent version, configuration and plugins as the backend reports them. Nothing is made up:
+  // a value the backend could not give stays empty.
   getServerConfig: async () => {
-    try {
-      const [statusRes, configRes, pluginsRes] = await Promise.allSettled([
-        apiClient.get(ENDPOINTS.SERVER.STATUS),
-        apiClient.get(ENDPOINTS.SERVER.CONFIG),
-        apiClient.get(ENDPOINTS.SERVER.PLUGINS),
-      ]);
-      const statusData = statusRes.status === "fulfilled" ? statusRes.value?.data?.data : null;
-      const configData = configRes.status === "fulfilled" ? configRes.value?.data?.data : null;
-      const pluginsData = pluginsRes.status === "fulfilled" ? pluginsRes.value?.data?.data : null;
+    const [statusRes, configRes, pluginsRes] = await Promise.allSettled([
+      apiClient.get(ENDPOINTS.SERVER.STATUS),
+      apiClient.get(ENDPOINTS.SERVER.CONFIG),
+      apiClient.get(ENDPOINTS.SERVER.PLUGINS),
+    ]);
+    const statusData = statusRes.status === "fulfilled" ? statusRes.value?.data?.data : null;
+    const configData = configRes.status === "fulfilled" ? configRes.value?.data?.data : null;
+    const pluginsData = pluginsRes.status === "fulfilled" ? pluginsRes.value?.data?.data : null;
+    const plugins = Array.isArray(pluginsData)
+      ? pluginsData
+      : Array.isArray(pluginsData?.result)
+        ? pluginsData.result
+        : [];
 
-      return {
-        success: true,
-        data: {
-          acapy_version: statusData?.version || "1.3.1",
-          agent_label: statusData?.label || "SSI Issuer Agent",
-          conductor: statusData?.conductor || {},
-          traction_version: "2.0.0",
-          swagger_url: "http://10.210.13.22:5000/api/doc",
-          config: {
-            "ledger.ledger_config_list": [
-              {
-                id: "cdac:ssi-ledger",
-                endorser_alias: "CDAC-SSI Ledger",
-                endorser_url: "http://10.210.13.22:9000/",
-                endorser_did: "CDAC-SSI Genesis Node",
-              },
-            ],
-            ...(configData || {}),
-          },
-          plugins: Array.isArray(pluginsData)
-            ? pluginsData
-            : [
-              "aries_cloudagent.protocols.issue_credential.v2_0",
-              "aries_cloudagent.protocols.present_proof.v2_0",
-              "aries_cloudagent.revocation",
-              "aries_cloudagent.connections",
-              "aries_cloudagent.out_of_band",
-            ],
-        },
-      };
-    } catch {
-      return {
-        success: true,
-        data: {
-          acapy_version: "1.3.1",
-          agent_label: "SSI Issuer Agent",
-          traction_version: "2.0.0",
-          swagger_url: "http://10.210.13.22:5000/api/doc",
-          config: {
-            "ledger.ledger_config_list": [
-              {
-                id: "cdac:ssi-ledger",
-                endorser_alias: "CDAC-SSI Ledger",
-                endorser_url: "http://10.210.13.22:9000/",
-                endorser_did: "CDAC-SSI Genesis Node",
-              },
-            ],
-          },
-          plugins: [
-            "aries_cloudagent.protocols.issue_credential.v2_0",
-            "aries_cloudagent.protocols.present_proof.v2_0",
-            "aries_cloudagent.revocation",
-          ],
-        },
-      };
-    }
+    return {
+      success: true,
+      data: {
+        acapy_version: statusData?.version || null,
+        agent_label: statusData?.label || null,
+        conductor: statusData?.conductor || {},
+        config: configData?.config || {},
+        plugins,
+      },
+    };
   },
 
-  getSystemHealth: async () => {
-    try {
-      const [liveRes, readyRes, statusRes] = await Promise.allSettled([
-        apiClient.get(ENDPOINTS.SERVER.STATUS_LIVE),
-        apiClient.get(ENDPOINTS.SERVER.STATUS_READY),
-        apiClient.get(ENDPOINTS.SERVER.STATUS),
-      ]);
-      const isLive = liveRes.status === "fulfilled" && liveRes.value?.data?.data?.alive !== false;
-      const isReady = readyRes.status === "fulfilled" && readyRes.value?.data?.data?.ready !== false;
-      return {
-        success: true,
-        data: {
-          backendHealth: isLive && isReady ? "healthy" : isLive ? "degraded" : "down",
-          ledgerConnectivity: "connected",
-          ledgerName: "CDAC-SSI Ledger",
-          ledgerUrl: "http://10.210.13.22:9000/",
-          agentStatus: {
-            issuer: isLive ? "running" : "stopped",
-            holder: isLive ? "running" : "stopped",
-            verifier: isLive ? "running" : "stopped",
-            innkeeper: isLive ? "running" : "stopped",
-          },
-          serverData: statusRes.status === "fulfilled" ? statusRes.value?.data?.data : null,
-          lastSync: new Date().toISOString(),
-        },
-      };
-    } catch {
-      return {
-        success: true,
-        data: {
-          backendHealth: "degraded",
-          ledgerConnectivity: "connected",
-          ledgerName: "CDAC-SSI Ledger",
-          ledgerUrl: "http://10.210.13.22:9000/",
-          lastSync: new Date().toISOString(),
-        },
-      };
-    }
+  // Real status of every service from GET /server/health (admins only). `fresh` checks again now
+  // instead of using the backend's result from the last 15 seconds.
+  getSystemHealth: async ({ fresh = false } = {}) => {
+    const res = await apiClient.get(ENDPOINTS.SERVER.HEALTH, { params: fresh ? { fresh: true } : undefined });
+    return { success: true, data: res?.data?.data || null };
   },
 
   getAuditLogs: async () => {

@@ -1,15 +1,28 @@
-import { defineConfig } from 'vite'
+import { defineConfig, loadEnv } from 'vite'
 import react from '@vitejs/plugin-react'
+import { fileURLToPath } from 'node:url'
 
 // https://vite.dev/config/
-export default defineConfig({
+// VITE_API_TARGET (in .env.local or the shell) points the dev server at another backend,
+// for example http://localhost:5000. The default is the shared backend.
+const DEFAULT_API_TARGET = 'http://10.210.13.22:5000'
+
+export default defineConfig(({ mode }) => {
+  // Read .env files next to this config, wherever vite is started from
+  const env = loadEnv(mode, fileURLToPath(new URL('.', import.meta.url)), '')
+  const apiTarget = env.VITE_API_TARGET || DEFAULT_API_TARGET
+
+  return {
   plugins: [react()],
   server: {
     host: true, // Listens on all local network addresses
     port: 3000, // Optional: specify your preferred port
     proxy: {
+      '/ws': { target: apiTarget, ws: true, changeOrigin: true, secure: false },
+      // Profile photos are served by the backend at /uploads/avatars
+      '/uploads/avatars': { target: apiTarget, changeOrigin: true, secure: false },
       '/api': {
-        target: 'http://10.210.13.22:5000',
+        target: apiTarget,
         changeOrigin: true,
         secure: false,
         cookieDomainRewrite: "", // Rewrite domain to current host
@@ -78,5 +91,5 @@ export default defineConfig({
       },
     },
   }
+}
 })
-

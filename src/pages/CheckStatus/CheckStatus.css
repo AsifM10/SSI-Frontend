@@ -5,15 +5,15 @@
   align-items: center;
   justify-content: center;
   padding: 24px;
-  background: var(--bg-primary, #090d16);
+  background: var(--bg-primary, var(--surface));
 }
 
 .check-status-card {
   width: 100%;
   max-width: 680px;
-  background: var(--surface-1, #111827);
+  background: var(--surface-1, var(--surface));
   border: 1px solid var(--border-color, rgba(255, 255, 255, 0.08));
-  border-radius: 16px;
+  border-radius: 8px;
   padding: 32px;
-  box-shadow: 0 20px 40px rgba(0, 0, 0, 0.4);
+  box-shadow: none;
 }

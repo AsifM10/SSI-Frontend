@@ -91,8 +91,9 @@ export const issuerApi = {
     return res.data;
   },
 
-  async sendCredentialOffer(payload) {
-    const res = await apiClient.post(ENDPOINTS.ISSUER.ISSUE_CREDENTIAL_20_SEND_OFFER, payload);
+  // Answers a holder's proposal (exchange in proposal-received) with an offer
+  async sendCredentialOffer(credExId, payload = {}) {
+    const res = await apiClient.post(ENDPOINTS.ISSUER.ISSUE_CREDENTIAL_20_SEND_OFFER(credExId), payload);
     return res.data;
   },
 
@@ -198,6 +199,11 @@ export const issuerApi = {
 
   async rejectCredentialRequest(requestId, reason) {
     const res = await apiClient.post(ENDPOINTS.ISSUER.CREDENTIAL_REQUEST_REJECT(requestId), { reason });
+    return res.data;
+  },
+
+  async deleteCredentialRequest(requestId) {
+    const res = await apiClient.delete(ENDPOINTS.ISSUER.CREDENTIAL_REQUEST_DELETE(requestId));
     return res.data;
   },
 };
