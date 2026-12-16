@@ -16,7 +16,7 @@ import { useTheme } from "../../context/ThemeContext";
 import ChangePasswordModal from "../../components/modals/ChangePasswordModal/ChangePasswordModal";
 import NotificationBell from "../../components/NotificationBell/NotificationBell";
 import "./Topbar.css";
-import { roleLabel } from "../../copy/terms";
+import { roleLabel, PORTAL_NAMES } from "../../copy/terms";
 
 const Topbar = ({ title, role, actions, breadcrumb, onOpenMobileMenu }) => {
   const navigate = useNavigate();
@@ -88,6 +88,16 @@ const Topbar = ({ title, role, actions, breadcrumb, onOpenMobileMenu }) => {
   const effectiveRole = role || user?.role || "issuer";
   const displayUsername = user?.username ? user.username.split("@")[0] : "Admin";
 
+  // Organizations see their own name where the generic portal name was
+  // ("Northfield Registrar • Connections", not "Issuing organization • Connections").
+  const orgName = String(user?.organization || "").trim();
+  const portal = PORTAL_NAMES[String(effectiveRole).toLowerCase()];
+  const showsOrg = orgName && portal && ["issuer", "verifier"].includes(String(effectiveRole).toLowerCase());
+  const displayTitle =
+    showsOrg && typeof title === "string" && (title === portal || title.startsWith(`${portal} • `))
+      ? orgName + title.slice(portal.length)
+      : title;
+
   return (
     <div className="topbar">
       {/* Title & Accent Rail */}
@@ -105,7 +115,7 @@ const Topbar = ({ title, role, actions, breadcrumb, onOpenMobileMenu }) => {
         )}
         <div className="topbar-title-text">
           {breadcrumb && <div className="topbar-breadcrumb">{breadcrumb}</div>}
-          <h1 title={title}>{title}</h1>
+          <h1 title={showsOrg ? `${displayTitle} (${roleLabel(effectiveRole)})` : displayTitle}>{displayTitle}</h1>
         </div>
       </div>
 

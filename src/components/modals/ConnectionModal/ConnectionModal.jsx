@@ -200,7 +200,12 @@ export default function ConnectionModal({
     message.success("Copied");
   };
 
-  const removeButton = (record, { title, description, label } = {}) => (
+  const removeButton = (record, { title, description, label } = {}) => record?.is_endorser ? (
+    // The ledger endorser connection is the organization's default and can't be removed.
+    <Tooltip title="This connection is needed to publish to the ledger, so it cannot be removed.">
+      <Tag>Can't be removed</Tag>
+    </Tooltip>
+  ) : (
     <Popconfirm
       title={title || "Remove this connection?"}
       description={description}
@@ -220,7 +225,10 @@ export default function ConnectionModal({
       dataIndex: "their_label",
       key: "their_label",
       render: (text, record) => (
-        <Text strong style={{ color: "var(--text-primary)" }}>{text || record.alias || "Unnamed peer"}</Text>
+        <Space size={6} wrap>
+          <Text strong style={{ color: "var(--text-primary)" }}>{text || record.alias || "Unnamed peer"}</Text>
+          {record.is_endorser && <Tag color="blue">Ledger endorser · Default</Tag>}
+        </Space>
       ),
     },
     {

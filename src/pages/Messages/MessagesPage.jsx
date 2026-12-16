@@ -1,4 +1,5 @@
 import { useEffect, useState, useRef } from "react";
+import { useSearchParams } from "react-router-dom";
 import { Input, Button, Avatar, Tag, Empty, message, Popconfirm } from "antd";
 import {
   SendOutlined,
@@ -51,16 +52,30 @@ export const MessagesPage = () => {
     dispatch(fetchBasicMessages());
   }, [dispatch]);
 
+  // A notification link names the conversation to open (?connection=<id>).
+  const [searchParams, setSearchParams] = useSearchParams();
+  const linkedConnectionId = searchParams.get("connection");
+  useEffect(() => {
+    if (!linkedConnectionId || connections.length === 0) return;
+    // Only a conversation that is still in the list; a removed connection leaves the default.
+    if (connections.some((c) => (c.connection_id || c.id) === linkedConnectionId)) {
+      dispatch(setActiveConnection(linkedConnectionId));
+      if (isNarrow()) setSidebarOpen(false);
+    }
+    setSearchParams({}, { replace: true });
+  }, [linkedConnectionId, connections, dispatch, setSearchParams]);
+
   // Set default active connection if none selected
   useEffect(() => {
+    if (linkedConnectionId) return; // the linked conversation is chosen above
     if (!activeConnectionId && connections.length > 0) {
-      const firstActive = connections.find((c) => c.state === "active") || connections[0];
+      const firstActive = connections.find((c) => c.state === "active" && !c.is_endorser) || connections[0];
       const connId = firstActive.connection_id || firstActive.id;
       if (connId) {
         dispatch(setActiveConnection(connId));
       }
     }
-  }, [connections, activeConnectionId, dispatch]);
+  }, [connections, activeConnectionId, linkedConnectionId, dispatch]);
 
   // Newest message at the bottom: jump there when a conversation opens, glide for new messages
   const lastConversationRef = useRef(null);

@@ -84,6 +84,8 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
   const [schemas, setSchemas] = useState([]);
   const [credDefs, setCredDefs] = useState([]);
   const [connections, setConnections] = useState([]);
+  // People a document can go to: every connection except the ledger endorser.
+  const recipientConnections = useMemo(() => connections.filter((c) => !c.is_endorser), [connections]);
   const [activities, setActivities] = useState([]);
   const [proposals, setProposals] = useState([]);
   const [searchFilter, setSearchFilter] = useState("");
@@ -755,7 +757,7 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
       setSelectedCredDefForIssue(def);
       issueForm.setFieldsValue({
         credentialDefinitionId: def.id,
-        holderDid: connections[0]?.connection_id || connections[0]?.their_did || "",
+        holderDid: recipientConnections[0]?.connection_id || recipientConnections[0]?.their_did || "",
       });
       if (def?.id) {
         handleCredDefChange(def.id);
@@ -1355,14 +1357,21 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
       dataIndex: "holderDid",
       key: "holderDid",
       width: 200,
-      render: (did, record) => {
-        const matchingConn = connections.find(
-          (c) =>
-            c.connection_id === record?.connection_id ||
-            c.id === record?.connection_id ||
-            c.their_did === did
-        );
-        const label = matchingConn?.their_label || matchingConn?.alias || record?.holderName;
+      render: (didField, record) => {
+        // Records come in camelCase or snake_case. Compare only real values: comparing two missing
+        // ids (undefined === undefined) matched the first connection, the ledger endorser ("cdac").
+        const did = didField || record?.holder_did || null;
+        const recConnId = record?.connection_id || record?.connectionId || null;
+        const matchingConn = connections.find((c) => {
+          if (c.is_endorser) return false;
+          const cId = c.connection_id || c.id;
+          if (recConnId) return Boolean(cId) && cId === recConnId;
+          return Boolean(did) && c.their_did === did;
+        });
+        // The backend already names the holder (their profile name); the connection label is a fallback.
+        const label =
+          record?.holderName || record?.holder_name || record?.display_name ||
+          matchingConn?.their_label || matchingConn?.alias;
         return (
           <div>
             {label && label !== "Connected Holder" && label !== "Edge Holder" && (
@@ -1726,7 +1735,16 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
       title: "Name",
       dataIndex: "their_label",
       key: "their_label",
-      render: (t, r) => <strong>{t || r.holderName || "Connected person"}</strong>,
+      render: (t, r) => (
+        <Space size={6} wrap>
+          <strong>{t || r.holderName || "Connected person"}</strong>
+          {r.is_endorser && (
+            <Tooltip title="Your connection to the ledger endorser. Document templates and revocation lists are published through it.">
+              <Tag color="blue">Ledger endorser · Default</Tag>
+            </Tooltip>
+          )}
+        </Space>
+      ),
     },
     {
       title: "ID address",
@@ -1755,7 +1773,12 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
       key: "actions",
       align: "right",
       width: 220,
-      render: (_, record) => (
+      render: (_, record) => record.is_endorser ? (
+        // The endorser connection is needed for every ledger write; the backend refuses to remove it.
+        <Tooltip title="This connection is needed to publish to the ledger, so it cannot be removed.">
+          <Tag>Can't be removed</Tag>
+        </Tooltip>
+      ) : (
         <Space size="small">
           {isPendingConnection(record) && (
             <>
@@ -2371,7 +2394,7 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
             onFinish={handleIssueCredential}
             initialValues={{
               credentialDefinitionId: selectedCredDefForIssue?.id || myCredDefs[0]?.id || "",
-              holderDid: connections[0]?.connection_id || connections[0]?.their_did || "",
+              holderDid: recipientConnections[0]?.connection_id || recipientConnections[0]?.their_did || "",
             }}
             style={{ marginTop: 16 }}
           >
@@ -2412,7 +2435,7 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
               rules={[{ required: true, message: "Choose who receives the document" }]}
             >
               <Select placeholder="Choose a person">
-                {connections.map((conn) => (
+                {recipientConnections.map((conn) => (
                   <Option key={conn.connection_id || conn.id} value={conn.connection_id || conn.id || conn.their_did}>
                     {conn.their_label || conn.holderName || "Connected person"} {conn.their_did ? `(${conn.their_did.slice(0, 16)}...)` : `[${conn.connection_id?.slice(0, 8)}...]`}
                   </Option>

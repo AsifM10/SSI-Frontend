@@ -2,6 +2,9 @@ import { useEffect } from "react";
 import { Table, Button, Space, Tag, Popconfirm, Card, message } from "antd";
 import { CheckOutlined, DeleteOutlined, ClearOutlined, SyncOutlined } from "@ant-design/icons";
 import { useDispatch, useSelector } from "react-redux";
+import { useNavigate } from "react-router-dom";
+import { selectUser } from "../../store/slices/authSlice";
+import { notificationTarget } from "../../utils/notificationTarget";
 import DashboardLayout from "../../layouts/DashboardLayout/DashboardLayout";
 import {
   selectNotifications,
@@ -17,12 +20,20 @@ import { stripLeadingEmoji } from "../../utils/helpers";
 
 export const NotificationsPage = () => {
   const dispatch = useDispatch();
+  const navigate = useNavigate();
+  const role = useSelector(selectUser)?.role;
   const notifications = useSelector(selectNotifications);
   const loading = useSelector(selectNotificationsLoading);
 
   useEffect(() => {
     dispatch(fetchNotifications());
   }, [dispatch]);
+
+  // A row opens what the notification is about.
+  const openNotification = (record) => {
+    if (!record.isRead) dispatch(markNotificationRead(record.id));
+    navigate(notificationTarget(role, record));
+  };
 
   const handleRefresh = () => {
     dispatch(fetchNotifications());
@@ -89,7 +100,7 @@ export const NotificationsPage = () => {
       key: "actions",
       width: 140,
       render: (_, record) => (
-        <Space size="small">
+        <Space size="small" onClick={(e) => e.stopPropagation()}>
           {!record.isRead && (
             <Button
               type="text"
@@ -143,6 +154,7 @@ export const NotificationsPage = () => {
             rowKey={(item) => item.id || `notif-${Math.random()}`}
             loading={loading}
             pagination={{ pageSize: 10 }}
+            onRow={(record) => ({ onClick: () => openNotification(record), style: { cursor: "pointer" } })}
           />
         </Card>
       </div>

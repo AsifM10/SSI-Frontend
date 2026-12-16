@@ -857,7 +857,7 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
   };
 
   const handleOpenCreateRequest = (connectionId = null) => {
-    const firstConn = connections[0];
+    const firstConn = connections.find((c) => !c.is_endorser);
     const targetConnId =
       connectionId || firstConn?.connection_id || firstConn?.id || undefined;
     requestForm.setFieldsValue({
@@ -1703,13 +1703,15 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
     connections: pageTitle("verifier", "Connected people"),
   };
 
+  // The ledger endorser is never asked for documents.
   const activeHolderConnections = connections.filter((c) => {
+    if (c.is_endorser) return false;
     const state = String(c.state || c.rfc23_state || "").toLowerCase();
     return !state || ["active", "completed"].includes(state);
   });
   const holderConnections = activeHolderConnections.length
     ? activeHolderConnections
-    : connections;
+    : connections.filter((c) => !c.is_endorser);
   const selectedCatalogSchema =
     catalogSchemas.find((s) => s.schemaId === selectedCatalogSchemaId) || null;
 

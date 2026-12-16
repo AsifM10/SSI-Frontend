@@ -186,7 +186,8 @@ export const ProofTemplatesModal = ({
 
   const openDispatch = (template) => {
     setSelectedTemplateForDispatch(template);
-    setSelectedConnectionId(connections[0]?.connection_id || connections[0]?.id || "");
+    const first = connections.find((c) => !c.is_endorser);
+    setSelectedConnectionId(first?.connection_id || first?.id || "");
     setForceOverride(false);
     setInFlightConflict(null);
     setDispatchModalVisible(true);
@@ -568,7 +569,7 @@ export const ProofTemplatesModal = ({
           }}
           placeholder="Choose a person"
         >
-          {connections.map((c) => (
+          {connections.filter((c) => !c.is_endorser).map((c) => (
             <Option key={c.connection_id || c.id} value={c.connection_id || c.id}>
               {c.their_label || c.alias || `Conn ${String(c.connection_id || c.id).slice(0, 8)}`} (
               {c.state || "active"})

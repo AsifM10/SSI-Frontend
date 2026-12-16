@@ -10,6 +10,7 @@ import {
 } from "../../store/slices/notificationsSlice";
 import { selectUser } from "../../store/slices/authSlice";
 import { stripLeadingEmoji } from "../../utils/helpers";
+import { notificationTarget } from "../../utils/notificationTarget";
 
 const POLL_MS = 30000;
 const MAX_TOASTS = 3;
@@ -17,18 +18,6 @@ const MAX_TOASTS = 3;
 // Kept outside the component: every page mounts its own layout.
 let seenIds = null;
 let seenUserId = null;
-
-const TARGETS = {
-  issuer: { connection: "/issuer-connections", credential: "/issuer-issuance", credential_request: "/issuer-issuance" },
-  holder: { connection: "/holder-connections", credential: "/holder-offers", proof: "/holder-proofs" },
-  verifier: { connection: "/verifier-connections", proof: "/verifier-proof-requests" },
-};
-
-const targetFor = (role, type = "") => {
-  if (type === "basicmessage") return "/messages";
-  const key = type.startsWith("connection") ? "connection" : type.startsWith("present") ? "proof" : type;
-  return TARGETS[role]?.[key] || "/notifications";
-};
 
 const NotificationToaster = () => {
   const dispatch = useDispatch();
@@ -68,7 +57,7 @@ const NotificationToaster = () => {
         onClick: () => {
           api.destroy(n.id);
           dispatch(markNotificationRead(n.id));
-          navigate(targetFor(role, n.type));
+          navigate(notificationTarget(role, n));
         },
       });
     });
