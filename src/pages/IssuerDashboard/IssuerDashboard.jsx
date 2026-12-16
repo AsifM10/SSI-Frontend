@@ -711,11 +711,9 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
           const cd = cdRes?.data?.credential_definition || cdRes?.credential_definition || cdRes?.data || cdRes;
           const schemaIdFromCd = cd?.schemaId || cd?.schema_id || seqNo;
 
-          if (cd?.value?.primary?.r) {
-            attrs = Object.keys(cd.value.primary.r).filter((k) => k !== "master_secret");
-          }
-
-          if (attrs.length === 0 && schemaIdFromCd) {
+          // The schema holds the exact attribute names; the cred def's key list
+          // (value.primary.r) is lower-cased, so it is only used when the schema is unreadable.
+          if (schemaIdFromCd) {
             try {
               const sRes = await issuerApi.getSchema(schemaIdFromCd);
               const sData = sRes?.data?.schema || sRes?.schema || sRes?.data;
@@ -730,6 +728,10 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
             } catch {
               // ignore
             }
+          }
+
+          if (attrs.length === 0 && cd?.value?.primary?.r) {
+            attrs = Object.keys(cd.value.primary.r).filter((k) => k !== "master_secret");
           }
         } catch {
           // ignore
@@ -795,7 +797,7 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
       const seqNo =
         selectedDef?.seqNo ||
         targetSchema?.seqNo ||
-        (parts.length >= 4 && !isNaN(Number(parts[3])) ? parts[3] : "219");
+        (parts.length >= 4 && !isNaN(Number(parts[3])) ? parts[3] : null);
 
       const issuerDid = (
         didInfo?.rawDid ||
@@ -807,7 +809,7 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
       ).replace(/^did:sov:/, "").trim();
 
       if (!effectiveCredDefId || !effectiveCredDefId.includes(":3:CL:")) {
-        if (seqNo) {
+        if (seqNo && issuerDid) {
           effectiveCredDefId = `${issuerDid}:3:CL:${seqNo}:${selectedDef?.tag || "default"}`;
         }
       }

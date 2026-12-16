@@ -979,6 +979,18 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
         ? [{ issuer_did: restrictionIssuerDid.trim() }]
         : [];
 
+    // The backend refuses a request with nothing to trust (the person could type any value).
+    // Say so here in plain words instead of showing the API's message.
+    const hasTrustAnchor =
+      Boolean(catalogSchema?.schemaId || catalogSchema?.credentialDefinitions?.[0]?.credDefId) ||
+      restrictions.length > 0;
+    if (!hasTrustAnchor) {
+      message.warning(
+        "Choose a document type from the Document list, or turn on 'Only accept documents from one organization', so the details must come from a document you trust."
+      );
+      return;
+    }
+
     const payload = {
       name: values.requestName || "Custom Proof Request",
       connectionId: values.connectionId,

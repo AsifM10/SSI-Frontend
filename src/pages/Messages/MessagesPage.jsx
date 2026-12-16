@@ -158,6 +158,12 @@ export const MessagesPage = () => {
                         <Tag color={isOnline ? "green" : "orange"}>
                           {c.state || "unknown"}
                         </Tag>
+                        {/* Same name on several connections (one per wallet install or QR scan):
+                            the date and the end of the ID tell them apart. */}
+                        <span style={{ fontSize: 11, color: "var(--text-muted)" }}>
+                          {c.created_at ? new Date(c.created_at).toLocaleDateString() : ""}
+                          {(c.their_did || connId) ? ` · …${String(c.their_did || connId).slice(-6)}` : ""}
+                        </span>
                       </div>
                     </div>
                   </div>

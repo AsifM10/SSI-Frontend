@@ -573,6 +573,18 @@ export const issuerService = {
         } else if (Array.isArray(candidate?.results)) {
           rawList = candidate.results;
         }
+
+        // The id list is bare strings; the backend's records for the same ids carry the
+        // schema id, which the attribute names below depend on. Use the record when present.
+        const records = res?.data?.results || res?.data?.data?.results || res?.results;
+        if (Array.isArray(records) && records.length > 0) {
+          const byId = new Map(
+            records
+              .filter((r) => r && typeof r === "object")
+              .map((r) => [r.cred_def_id || r.credential_definition_id || r.id, r])
+          );
+          rawList = rawList.map((d) => (typeof d === "string" && byId.has(d) ? byId.get(d) : d));
+        }
       } catch (err) {
         console.warn("getCreatedCredDefs error:", err?.message || err);
       }
@@ -610,6 +622,28 @@ export const issuerService = {
           authoredCredDefCache = [];
         }
       }
+
+      // A credential definition's own key list (value.primary.r) holds the attribute names
+      // in canonical form: lower case, spaces removed. An offer must use the schema's exact
+      // names (e.g. "fullName"), so names come from the schema, fetched once per schema id.
+      const schemaAttrCache = new Map();
+      const schemaAttributeNames = (sid) => {
+        if (!sid || !String(sid).includes(":2:")) return Promise.resolve([]);
+        if (!schemaAttrCache.has(sid)) {
+          schemaAttrCache.set(
+            sid,
+            issuerApi
+              .getSchema(sid)
+              .then((sRes) => {
+                const sData = sRes?.data?.schema || sRes?.schema || sRes?.data || {};
+                const names = sData?.attrNames || sData?.attr_names || sData?.attributes || [];
+                return Array.isArray(names) ? names.map(String).filter(Boolean) : [];
+              })
+              .catch(() => [])
+          );
+        }
+        return schemaAttrCache.get(sid);
+      };
 
       const normalized = await Promise.all(
         rawList.map(async (d, idx) => {
@@ -666,16 +700,21 @@ export const issuerService = {
             }
           }
 
-          // Fetch full cred def details from ACA-Py if attributes are missing
+          // Attributes missing: take them from the schema (exact names). The cred def's own
+          // key list is only a last resort, because its names are lower-cased.
+          if (attrs.length === 0) {
+            attrs = await schemaAttributeNames(schemaId);
+          }
           if (attrs.length === 0 && credDefId && credDefId.includes(":3:CL:")) {
             try {
               const cdRes = await issuerApi.getCredDef(credDefId).catch(() => null);
               const cdData = cdRes?.data?.credential_definition || cdRes?.credential_definition || cdRes?.data || cdRes;
-              if (cdData?.value?.primary?.r) {
-                attrs = Object.keys(cdData.value.primary.r).filter((k) => k !== "master_secret");
-              }
-              if (cdData?.schemaId && !schemaId) {
+              if (cdData?.schemaId && (!schemaId || !String(schemaId).includes(":2:"))) {
                 schemaId = String(cdData.schemaId);
+              }
+              attrs = await schemaAttributeNames(schemaId);
+              if (attrs.length === 0 && cdData?.value?.primary?.r) {
+                attrs = Object.keys(cdData.value.primary.r).filter((k) => k !== "master_secret");
               }
             } catch {
               // fallback gracefully
@@ -1186,23 +1225,21 @@ export const issuerService = {
     const cleanConnId = String(holderDidOrConnId || "").trim();
     let cleanCredDefId = String(credentialDefId || "").trim();
 
-    // Preserve valid credDefId; only fallback if completely missing or malformed
+    // Never guess an id: a made-up credential definition id would offer the wrong
+    // credential (or one from another issuer). Without a real id, stop here.
     if (!cleanCredDefId || !cleanCredDefId.includes(":3:CL:")) {
-      const storedUser = localStorage.getItem("user");
-      let storedIssuerDid = "KkFmaEgH6pkHJGnyMtpBm2";
-      if (storedUser) {
-        try {
-          const u = JSON.parse(storedUser);
-          if (u.rawDid || u.did) {
-            storedIssuerDid = String(u.rawDid || u.did).replace(/^did:sov:/, "");
-          }
-        } catch {
-          // ignore
-        }
-      }
-      const seqNo = schemaDetails?.seqNo || "219";
-      const tag = schemaDetails?.tag || "default";
-      cleanCredDefId = `${storedIssuerDid}:3:CL:${seqNo}:${tag}`;
+      return {
+        success: false,
+        message: "Choose a document template before issuing.",
+        code: "CRED_DEF_REQUIRED",
+      };
+    }
+    if (!cleanConnId) {
+      return {
+        success: false,
+        message: "Choose who to issue the document to.",
+        code: "CONNECTION_REQUIRED",
+      };
     }
 
     // 3. Exact payload matching Swagger API spec
