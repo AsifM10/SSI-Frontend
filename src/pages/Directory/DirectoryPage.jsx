@@ -8,12 +8,12 @@ import {
   CheckCircleOutlined,
   SyncOutlined,
   WalletOutlined,
-  SafetyCertificateOutlined,
 } from "@ant-design/icons";
 import DashboardLayout from "../../layouts/DashboardLayout/DashboardLayout";
 import { useAuth } from "../../context/AuthContext";
 import { directoryApi } from "../../services/api/index.js";
 import { describeApiError } from "../../utils/apiErrors";
+import RequestDocumentModal from "../../components/modals/RequestDocumentModal/RequestDocumentModal";
 import "./DirectoryPage.css";
 
 export const DirectoryPage = () => {
@@ -30,6 +30,8 @@ export const DirectoryPage = () => {
   const [schemasModalVisible, setSchemasModalVisible] = useState(false);
   const [issuerSchemas, setIssuerSchemas] = useState([]);
   const [loadingSchemas, setLoadingSchemas] = useState(false);
+  // The document type a holder is asking for (opens the request form)
+  const [requestSchema, setRequestSchema] = useState(null);
 
   const fetchIssuers = async () => {
     setLoading(true);
@@ -92,7 +94,11 @@ export const DirectoryPage = () => {
       (item.name || "").toLowerCase().includes(q) ||
       (item.organization || "").toLowerCase().includes(q) ||
       (item.did || "").toLowerCase().includes(q) ||
-      (item.schemas && item.schemas.some((s) => s.toLowerCase().includes(q)))
+      // Templates come as names or as objects ({ name, ... }); a plain toLowerCase() threw on objects.
+      (item.schemas &&
+        item.schemas.some((s) =>
+          String(typeof s === "string" ? s : s?.name || s?.schemaName || "").toLowerCase().includes(q)
+        ))
     );
   });
 
@@ -161,20 +167,23 @@ export const DirectoryPage = () => {
                     onClick={() => handleViewSchemas(issuer)}
                     className="directory-action-btn"
                   >
-                    {isVerifier
-                      ? `Inspect Schemas (${(issuer.schemas || []).length})`
-                      : `Apply / View Schemas (${(issuer.schemas || []).length})`}
+                    {`Document types (${(issuer.schemas || []).length})`}
                   </Button>,
-                  <Button
-                    key="connect"
-                    type="primary"
-                    icon={isVerifier ? <SafetyCertificateOutlined /> : <WalletOutlined />}
-                    loading={connectingId === issuer.id}
-                    onClick={() => handleConnect(issuer)}
-                    className="directory-action-btn directory-action-primary"
-                  >
-                    Connect
-                  </Button>,
+                  // Only holders can connect from here: the backend refuses other roles (403).
+                  ...(isVerifier
+                    ? []
+                    : [
+                        <Button
+                          key="connect"
+                          type="primary"
+                          icon={<WalletOutlined />}
+                          loading={connectingId === issuer.id}
+                          onClick={() => handleConnect(issuer)}
+                          className="directory-action-btn directory-action-primary"
+                        >
+                          Connect
+                        </Button>,
+                      ]),
                 ]}
               >
                 <div className="directory-card-header">
@@ -242,17 +251,21 @@ export const DirectoryPage = () => {
             >
               Close
             </Button>,
-            <Button
-              key="connectModal"
-              type="primary"
-              icon={isVerifier ? <SafetyCertificateOutlined /> : <LinkOutlined />}
-              onClick={() => {
-                setSchemasModalVisible(false);
-                if (selectedIssuer) handleConnect(selectedIssuer);
-              }}
-            >
-              Connect
-            </Button>,
+            ...(isVerifier
+              ? []
+              : [
+                  <Button
+                    key="connectModal"
+                    type="primary"
+                    icon={<LinkOutlined />}
+                    onClick={() => {
+                      setSchemasModalVisible(false);
+                      if (selectedIssuer) handleConnect(selectedIssuer);
+                    }}
+                  >
+                    Connect
+                  </Button>,
+                ]),
           ]}
         >
           {loadingSchemas ? (
@@ -262,8 +275,33 @@ export const DirectoryPage = () => {
           ) : (
             <List
               dataSource={issuerSchemas}
-              renderItem={(item) => (
-                <List.Item>
+              renderItem={(item) => {
+                const canAsk = !isVerifier && typeof item === "object" && (item.schema_id || item.schemaId);
+                const issuable = canAsk && (item.cred_def_id || item.credDefId);
+                return (
+                <List.Item
+                  actions={
+                    canAsk
+                      ? [
+                          issuable ? (
+                            <Button
+                              key="ask"
+                              type="primary"
+                              size="small"
+                              onClick={() => {
+                                setSchemasModalVisible(false);
+                                setRequestSchema(item);
+                              }}
+                            >
+                              Ask for this document
+                            </Button>
+                          ) : (
+                            <span key="na" style={{ fontSize: 12, color: "var(--text-muted)" }}>Not issued yet</span>
+                          ),
+                        ]
+                      : undefined
+                  }
+                >
                   <List.Item.Meta
                     avatar={<FileTextOutlined style={{ fontSize: 20, color: "var(--primary-color)" }} />}
                     title={typeof item === "string" ? item : item.name || item.schema_id}
@@ -274,10 +312,18 @@ export const DirectoryPage = () => {
                     }
                   />
                 </List.Item>
-              )}
+                );
+              }}
             />
           )}
         </Modal>
+
+        <RequestDocumentModal
+          open={Boolean(requestSchema)}
+          schema={requestSchema}
+          issuerName={selectedIssuer?.name}
+          onClose={() => setRequestSchema(null)}
+        />
       </div>
     </DashboardLayout>
   );

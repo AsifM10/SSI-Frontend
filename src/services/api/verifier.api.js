@@ -132,7 +132,13 @@ export const verifierApi = {
   },
 
   async getQrResults(inviMsgId) {
-    const res = await apiClient.get(ENDPOINTS.VERIFIER.QR_RECORD_RESULTS(inviMsgId));
+    const res = await apiClient.get(ENDPOINTS.VERIFIER.QR_RECORD_RESULTS(encodeURIComponent(inviMsgId)));
+    return res.data;
+  },
+
+  // Stops a QR code: nobody new can scan it; results so far are kept
+  async deactivateQr(inviMsgId) {
+    const res = await apiClient.delete(ENDPOINTS.VERIFIER.QR_RECORD_ITEM(inviMsgId));
     return res.data;
   },
 

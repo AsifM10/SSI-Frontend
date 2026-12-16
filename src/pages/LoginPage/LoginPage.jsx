@@ -24,6 +24,8 @@ import {
 } from "@ant-design/icons";
 import TrustDiagram from "../Home/TrustDiagram";
 import { authService } from "../../services/apiClient";
+import { authApi } from "../../services/api";
+import { normalizePhone } from "../../utils/phone";
 import cdacLogo from "../../assets/cdac-logo.png";
 import "./LoginPage.css";
 import { ROLE_LABELS, ROLE_TABS, roleLabel } from "../../copy/terms";
@@ -39,7 +41,12 @@ const LoginPage = ({ role: propRole, initialMode = "login" }) => {
 
   // Determine mode: "login", "register", "verify-otp", "forgot-password", or "reset-password"
   const isRegisterRoute = location.pathname.startsWith("/register") || initialMode === "register";
-  const [mode, setMode] = useState(isRegisterRoute && activeRole !== "admin" ? "register" : "login");
+  const [mode, setMode] = useState(
+    initialMode === "check-status" ? "check-status" : isRegisterRoute && activeRole !== "admin" ? "register" : "login"
+  );
+
+  // Registration status lookup (public endpoint, by username or registration reference)
+  const [statusState, setStatusState] = useState({ query: "", loading: false, result: null, notFound: false, errorMsg: "" });
 
   // In-Card Email OTP State
   const [otpState, setOtpState] = useState({
@@ -49,6 +56,20 @@ const LoginPage = ({ role: propRole, initialMode = "login" }) => {
     isVerifying: false,
     isResending: false,
     resendCooldown: 0,
+    errorMsg: "",
+    isSuccess: false,
+  });
+
+  // In-card Aadhaar offline e-KYC step (after registering with the e-KYC method). The upload is
+  // authorised by the onboarding token the register call returned (set on the API client).
+  // Shown under the contact number once the field has been left with an invalid value.
+  const [phoneTouched, setPhoneTouched] = useState(false);
+  const [ekycState, setEkycState] = useState({
+    userId: "",
+    file: null,
+    shareCode: "",
+    isVerifying: false,
+    isSwitching: false,
     errorMsg: "",
     isSuccess: false,
   });
@@ -191,7 +212,7 @@ const LoginPage = ({ role: propRole, initialMode = "login" }) => {
     setIsSubmitting(false);
 
     // If admin is clicked in register/otp mode, force login mode since admin cannot self-register
-    if (activeRole === "admin" && (mode === "register" || mode === "verify-otp")) {
+    if (activeRole === "admin" && (mode === "register" || mode === "verify-otp" || mode === "verify-ekyc")) {
       setMode("login");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -775,7 +796,20 @@ const LoginPage = ({ role: propRole, initialMode = "login" }) => {
       }
     }
 
-    const cleanPhone = regForm.phone?.trim() || undefined;
+    // Contact number: required for individuals (as the backend requires), optional otherwise, and
+    // always checked with the backend's rule and sent in one form (+91XXXXXXXXXX).
+    let cleanPhone;
+    if (regForm.phone?.trim()) {
+      const phone = normalizePhone(regForm.phone);
+      if (!phone.ok) {
+        setRegError(phone.message);
+        return;
+      }
+      cleanPhone = phone.value;
+    } else if (activeRole === "holder") {
+      setRegError("Enter your mobile number.");
+      return;
+    }
     const cleanFirstName = regForm.first_name?.trim() || undefined;
     const cleanLastName = regForm.last_name?.trim() || undefined;
     const cleanFullName = cleanFirstName ? `${cleanFirstName} ${cleanLastName || ""}`.trim() : undefined;
@@ -826,12 +860,29 @@ const LoginPage = ({ role: propRole, initialMode = "login" }) => {
 
       // Registration details are not cached in this browser: the admin reads them from the backend.
 
+      setForm((prev) => ({ ...prev, username: regForm.username.trim() }));
+      setIsRegSubmitting(false);
+
+      // Aadhaar e-KYC: no email code is sent; the next step is the offline ZIP upload.
+      if ((res?.verificationMethod || payload.verificationMethod) === "ekyc") {
+        setRegSuccess("");
+        setEkycState({
+          userId: newUserId,
+          file: null,
+          shareCode: "",
+          isVerifying: false,
+          isSwitching: false,
+          errorMsg: "",
+          isSuccess: false,
+        });
+        setMode("verify-ekyc");
+        return;
+      }
+
       setRegSuccess(
         res?.message ||
         `Registration submitted! Verification code sent to ${registeredEmail}.`
       );
-      setForm((prev) => ({ ...prev, username: regForm.username.trim() }));
-      setIsRegSubmitting(false);
 
       // Smoothly transition inside the same registration card to Step 2: OTP Verification
       setOtpState({
@@ -848,6 +899,119 @@ const LoginPage = ({ role: propRole, initialMode = "login" }) => {
     } catch (err) {
       setRegError(typeof err === "string" ? err : err.message || "Registration failed. Please check inputs.");
       setIsRegSubmitting(false);
+    }
+  };
+
+  const EKYC_MAX_BYTES = 15 * 1024 * 1024; // the backend's upload limit
+
+  const handleEkycFile = (e) => {
+    const file = e.target.files?.[0] || null;
+    let errorMsg = "";
+    if (file && !/\.(zip|xml)$/i.test(file.name)) errorMsg = "Choose the Aadhaar offline e-KYC file (.zip).";
+    else if (file && file.size > EKYC_MAX_BYTES) errorMsg = "The file is larger than 15 MB.";
+    setEkycState((prev) => ({ ...prev, file: errorMsg ? null : file, errorMsg }));
+  };
+
+  const handleEkycSubmit = async (e) => {
+    e.preventDefault();
+    if (!ekycState.userId) {
+      setEkycState((prev) => ({ ...prev, errorMsg: "Your registration was not found. Please register again." }));
+      return;
+    }
+    if (!ekycState.file) {
+      setEkycState((prev) => ({ ...prev, errorMsg: "Choose your Aadhaar offline e-KYC ZIP file." }));
+      return;
+    }
+    if (!/^\d{4}$/.test(ekycState.shareCode)) {
+      setEkycState((prev) => ({ ...prev, errorMsg: "Enter the 4-digit share code you set when downloading the file." }));
+      return;
+    }
+    setEkycState((prev) => ({ ...prev, isVerifying: true, errorMsg: "" }));
+    try {
+      await authService.verifyEkyc({
+        userId: ekycState.userId,
+        file: ekycState.file,
+        shareCode: ekycState.shareCode,
+      });
+      // Nothing from the Aadhaar file is kept in this page.
+      setEkycState((prev) => ({ ...prev, isVerifying: false, isSuccess: true, file: null, shareCode: "" }));
+    } catch (err) {
+      setEkycState((prev) => ({
+        ...prev,
+        isVerifying: false,
+        errorMsg:
+          err?.response?.data?.message ||
+          err?.message ||
+          "Your identity could not be confirmed. Check the file and share code.",
+      }));
+    }
+  };
+
+  // Switch this registration to an email code (the backend sends one) and go to that step.
+  const handleEkycUseEmail = async () => {
+    setEkycState((prev) => ({ ...prev, isSwitching: true, errorMsg: "" }));
+    try {
+      await authApi.changeVerificationMethod({ userId: ekycState.userId, verificationMethod: "email" });
+      setRegForm((prev) => ({ ...prev, verificationMethod: "email" }));
+      setEkycState((prev) => ({ ...prev, isSwitching: false }));
+      setOtpState({
+        email: regForm.email.trim(),
+        userId: ekycState.userId,
+        otp: "",
+        isVerifying: false,
+        isResending: false,
+        resendCooldown: 30,
+        errorMsg: "",
+        isSuccess: false,
+      });
+      setMode("verify-otp");
+    } catch (err) {
+      setEkycState((prev) => ({
+        ...prev,
+        isSwitching: false,
+        errorMsg: err?.response?.data?.message || err?.message || "Could not switch to an email code.",
+      }));
+    }
+  };
+
+  const handleCheckStatus = async (e) => {
+    e.preventDefault();
+    const query = statusState.query.trim();
+    if (!query) {
+      setStatusState((prev) => ({ ...prev, errorMsg: "Enter the username you registered with." }));
+      return;
+    }
+    setStatusState((prev) => ({ ...prev, loading: true, result: null, notFound: false, errorMsg: "" }));
+    try {
+      const res = await authService.getRegistrationStatus(query);
+      const d = res?.data;
+      if (!d) throw new Error("No status returned");
+      // APPROVED and REGISTERED both mean the account can sign in (as the backend's message says).
+      const state = ["APPROVED", "REGISTERED"].includes(d.registrationStatus)
+        ? "approved"
+        : ["REJECTED", "FAILED"].includes(d.registrationStatus)
+          ? "rejected"
+          : "pending";
+      setStatusState((prev) => ({
+        ...prev,
+        loading: false,
+        result: { username: d.username, role: d.role, state, message: d.message },
+      }));
+    } catch (err) {
+      const notFound = err?.response?.status === 404;
+      setStatusState((prev) => ({
+        ...prev,
+        loading: false,
+        notFound,
+        // No response at all means the server could not be reached (network, or the server is down).
+        errorMsg: notFound
+          ? ""
+          : !err?.response
+            ? "The server could not be reached. Check your connection and try again."
+            : err?.response?.status === 429
+              ? "Too many checks. Wait a few minutes and try again."
+              : "The status could not be checked. Try again in a moment.",
+      }));
     }
   };
 
@@ -894,7 +1058,7 @@ const LoginPage = ({ role: propRole, initialMode = "login" }) => {
           <div className="login-diagram-panel">
             <div className="diagram-panel-header">
               <h2>
-                {mode === "register" || mode === "verify-otp"
+                {mode === "register" || mode === "verify-otp" || mode === "verify-ekyc"
                   ? "Create an account"
                   : mode === "forgot-password" || mode === "reset-password"
                     ? "Reset your password"
@@ -950,6 +1114,10 @@ const LoginPage = ({ role: propRole, initialMode = "login" }) => {
                       ? "Create account"
                       : mode === "verify-otp"
                         ? "Verify your email"
+                        : mode === "verify-ekyc"
+                          ? "Confirm your identity"
+                          : mode === "check-status"
+                            ? "Registration status"
                         : mode === "forgot-password"
                           ? "Forgot password"
                           : mode === "reset-password"
@@ -965,7 +1133,7 @@ const LoginPage = ({ role: propRole, initialMode = "login" }) => {
                 {activeRole === "admin" && (
                   <span className="admin-lock-badge">Staff only</span>
                 )}
-                {mode === "verify-otp" && (
+                {(mode === "verify-otp" || mode === "verify-ekyc") && (
                   <span className="step-badge-indicator">Step 2 of 2</span>
                 )}
                 {mode === "forgot-password" && (
@@ -981,6 +1149,10 @@ const LoginPage = ({ role: propRole, initialMode = "login" }) => {
                   ? `Create an account for: ${currentRoleInfo.name}.`
                   : mode === "verify-otp"
                     ? `Enter the 6-digit code we sent to your email to activate your account.`
+                    : mode === "verify-ekyc"
+                      ? `Upload your Aadhaar offline e-KYC file to confirm your name and date of birth.`
+                      : mode === "check-status"
+                        ? `See whether your account has been approved.`
                     : mode === "forgot-password"
                       ? `Enter your registered email address to receive a password reset code.`
                       : mode === "reset-password"
@@ -1160,6 +1332,109 @@ const LoginPage = ({ role: propRole, initialMode = "login" }) => {
                       </button>
                     </div>
                   )}
+                  <div className="switch-auth-link" style={{ marginTop: 6 }}>
+                    <span>Already registered and waiting?</span>
+                    <button type="button" className="text-link-btn" onClick={() => handleModeSwitch("check-status")}>
+                      Check registration status →
+                    </button>
+                  </div>
+                </>
+              )}
+
+              {/* ======================================================= */}
+              {/* MODE 1b: REGISTRATION STATUS (was the /check-status page) */}
+              {/* ======================================================= */}
+              {!hasActiveConflictingSession && mode === "check-status" && (
+                <>
+                  {statusState.errorMsg && (
+                    <div className="login-error-banner animate-in">
+                      <span>{statusState.errorMsg}</span>
+                    </div>
+                  )}
+
+                  <form onSubmit={handleCheckStatus} className="folder-form-content">
+                    <div className="form-group-custom">
+                      <label htmlFor="status-query">Username</label>
+                      <div className="input-wrapper-custom">
+                        <UserOutlined className="input-icon-custom" />
+                        <input
+                          id="status-query"
+                          type="text"
+                          autoFocus
+                          autoComplete="username"
+                          value={statusState.query}
+                          onChange={(e) =>
+                            setStatusState((prev) => ({ ...prev, query: e.target.value, errorMsg: "", notFound: false }))
+                          }
+                          placeholder="The username you registered with"
+                        />
+                      </div>
+                    </div>
+
+                    <button type="submit" disabled={statusState.loading} className="folder-submit-btn">
+                      {statusState.loading ? (
+                        <span>Checking...</span>
+                      ) : (
+                        <>
+                          <span>Check status</span>
+                          <ArrowRightOutlined className="btn-arrow" />
+                        </>
+                      )}
+                    </button>
+                  </form>
+
+                  {statusState.notFound && (
+                    <div className="login-error-banner animate-in" style={{ marginTop: 12 }}>
+                      <span>No registration was found for that username. Check the spelling.</span>
+                    </div>
+                  )}
+
+                  {statusState.result && (
+                    <div
+                      className={statusState.result.state === "approved" ? "login-success-banner animate-in" : "login-error-banner animate-in"}
+                      style={{
+                        marginTop: 12,
+                        ...(statusState.result.state === "pending"
+                          ? { background: "rgba(37,99,235,0.06)", borderColor: "rgba(37,99,235,0.2)", color: "var(--text-primary)" }
+                          : {}),
+                      }}
+                    >
+                      <div>
+                        <strong>
+                          {statusState.result.state === "approved"
+                            ? "Approved"
+                            : statusState.result.state === "rejected"
+                              ? "Not approved"
+                              : "Waiting for review"}
+                        </strong>
+                        <div style={{ fontSize: 12, opacity: 0.9 }}>
+                          {statusState.result.username}
+                          {statusState.result.role ? ` · ${roleLabel(statusState.result.role)}` : ""}
+                        </div>
+                        <div style={{ fontSize: 12, marginTop: 4 }}>
+                          {statusState.result.state === "pending"
+                            ? "An administrator will review your registration. You will get an email once it is approved."
+                            : statusState.result.message}
+                        </div>
+                        {statusState.result.state === "approved" && statusState.result.role && (
+                          <button
+                            type="button"
+                            className="text-link-btn"
+                            style={{ marginTop: 6 }}
+                            onClick={() => navigate(`/login/${statusState.result.role}`)}
+                          >
+                            Sign in →
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="switch-auth-link" style={{ marginTop: 14 }}>
+                    <button type="button" className="text-link-btn" onClick={() => handleModeSwitch("login")}>
+                      ← Back to Sign In
+                    </button>
+                  </div>
                 </>
               )}
 
@@ -1174,13 +1449,13 @@ const LoginPage = ({ role: propRole, initialMode = "login" }) => {
                       <span className="step-label">Account Details</span>
                     </div>
                     <div className="in-card-step-connector" />
-                    <div
-                      className="in-card-step clickable"
-                      onClick={() => switchToOtpVerification()}
-                      title="Go to email code"
-                    >
+                    {/* Step 2 follows the chosen method and opens only after step 1 is sent. An
+                        unconfirmed account can still enter its email code from Sign In. */}
+                    <div className="in-card-step">
                       <span className="step-circle">2</span>
-                      <span className="step-label">Confirm email</span>
+                      <span className="step-label">
+                        {regForm.verificationMethod === "ekyc" ? "Confirm identity" : "Confirm email"}
+                      </span>
                     </div>
                   </div>
 
@@ -1371,27 +1646,39 @@ const LoginPage = ({ role: propRole, initialMode = "login" }) => {
                           value={regForm.verificationMethod}
                           onChange={handleRegChange}
                         >
+                          {/* "Standard KYC" was the same backend method as Aadhaar e-KYC. e-Pramaan has
+                              no sign-in step on the web yet, so choosing it left the user stuck. */}
                           <option value="email">Code by email</option>
-                          <option value="ekyc">Aadhaar e-KYC</option>
-                          <option value="kyc">Standard KYC</option>
-                          <option value="epramaan">e-Pramaan (National SSO)</option>
+                          <option value="ekyc">Aadhaar offline e-KYC (ZIP file)</option>
                         </select>
                       </div>
 
                       <div className="form-group-custom">
-                        <label htmlFor="reg-phone">Contact Phone</label>
+                        <label htmlFor="reg-phone">
+                          Mobile number {activeRole === "holder" && <span className="req-asterisk">*</span>}
+                        </label>
                         <div className="input-wrapper-custom">
                           <PhoneOutlined className="input-icon-custom" />
                           <input
                             id="reg-phone"
                             name="phone"
                             type="tel"
+                            inputMode="tel"
+                            autoComplete="tel"
                             maxLength={25}
                             value={regForm.phone}
                             onChange={handleRegChange}
-                            placeholder="+91 9876543210"
+                            onBlur={() => setPhoneTouched(true)}
+                            aria-invalid={phoneTouched && Boolean(regForm.phone?.trim()) && !normalizePhone(regForm.phone).ok}
+                            aria-describedby="reg-phone-hint"
+                            placeholder="+91 98765 43210"
                           />
                         </div>
+                        {phoneTouched && regForm.phone?.trim() && !normalizePhone(regForm.phone).ok && (
+                          <div id="reg-phone-hint" role="alert" style={{ fontSize: 12, color: "var(--danger-text)", marginTop: 4 }}>
+                            {normalizePhone(regForm.phone).message}
+                          </div>
+                        )}
                       </div>
                     </div>
 
@@ -1667,6 +1954,134 @@ const LoginPage = ({ role: propRole, initialMode = "login" }) => {
                       Sign In here →
                     </button>
                   </div>
+                </>
+              )}
+
+              {/* ======================================================= */}
+              {/* MODE 3b: IN-CARD AADHAAR OFFLINE E-KYC                  */}
+              {/* ======================================================= */}
+              {!hasActiveConflictingSession && mode === "verify-ekyc" && (
+                <>
+                  <div className="in-card-stepper">
+                    <div className="in-card-step completed">
+                      <span className="step-circle">
+                        <CheckCircleOutlined />
+                      </span>
+                      <span className="step-label">Account Details</span>
+                    </div>
+                    <div className="in-card-step-connector completed" />
+                    <div className="in-card-step active">
+                      <span className="step-circle">2</span>
+                      <span className="step-label">Confirm identity</span>
+                    </div>
+                  </div>
+
+                  {ekycState.isSuccess ? (
+                    <>
+                      <div className="login-success-banner animate-in">
+                        <CheckCircleOutlined style={{ fontSize: 16 }} />
+                        <div>
+                          <strong>Identity confirmed</strong>
+                          <div style={{ fontSize: 12, opacity: 0.9 }}>
+                            An administrator will now review your registration. You will get an email once it is approved.
+                          </div>
+                        </div>
+                      </div>
+                      <div className="in-card-otp-nav-links" style={{ marginTop: 16 }}>
+                        <button type="button" className="text-link-btn" onClick={() => handleModeSwitch("check-status")}>
+                          Check registration status
+                        </button>
+                        <span>•</span>
+                        <button type="button" className="text-link-btn" onClick={() => handleModeSwitch("login")}>
+                          Sign In
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div style={{ fontSize: 12, color: "var(--text-secondary)", marginBottom: 14, padding: "9px 12px", background: "rgba(37,99,235,0.06)", borderRadius: 8, border: "1px solid rgba(37,99,235,0.15)", lineHeight: 1.5 }}>
+                        Download your <strong>Aadhaar Paperless Offline e-KYC</strong> ZIP file from the UIDAI website. You set a 4-digit
+                        share code while downloading it. The name and date of birth you registered with must match your Aadhaar.
+                      </div>
+
+                      {ekycState.errorMsg && (
+                        <div className="login-error-banner animate-in">
+                          <span>{ekycState.errorMsg}</span>
+                        </div>
+                      )}
+
+                      <form onSubmit={handleEkycSubmit} className="folder-form-content">
+                        <div className="form-group-custom">
+                          <label htmlFor="ekyc-zip-input">
+                            Aadhaar offline e-KYC file (.zip) <span className="req-asterisk">*</span>
+                          </label>
+                          <input
+                            id="ekyc-zip-input"
+                            type="file"
+                            accept=".zip,application/zip,application/x-zip-compressed"
+                            disabled={ekycState.isVerifying}
+                            onChange={handleEkycFile}
+                            className="custom-input-simple"
+                          />
+                        </div>
+
+                        <div className="form-group-custom">
+                          <label htmlFor="ekyc-share-code">
+                            Share code (4 digits) <span className="req-asterisk">*</span>
+                          </label>
+                          <div className="input-wrapper-custom">
+                            <SafetyCertificateOutlined className="input-icon-custom" style={{ color: "var(--primary-color)" }} />
+                            <input
+                              id="ekyc-share-code"
+                              type="password"
+                              inputMode="numeric"
+                              autoComplete="off"
+                              maxLength={4}
+                              disabled={ekycState.isVerifying}
+                              value={ekycState.shareCode}
+                              onChange={(e) => {
+                                const val = e.target.value.replace(/\D/g, "").slice(0, 4);
+                                setEkycState((prev) => ({ ...prev, shareCode: val, errorMsg: "" }));
+                              }}
+                              placeholder="••••"
+                              className="in-card-otp-input-field"
+                            />
+                          </div>
+                        </div>
+
+                        <button
+                          type="submit"
+                          disabled={ekycState.isVerifying || ekycState.isSwitching || !ekycState.file || ekycState.shareCode.length !== 4}
+                          className="folder-submit-btn"
+                          style={{ background: "var(--primary-color)" }}
+                        >
+                          {ekycState.isVerifying ? (
+                            <span>Checking...</span>
+                          ) : (
+                            <>
+                              <span>Confirm identity</span>
+                              <ArrowRightOutlined className="btn-arrow" />
+                            </>
+                          )}
+                        </button>
+                      </form>
+
+                      <div className="in-card-otp-nav-links" style={{ marginTop: 12 }}>
+                        <button
+                          type="button"
+                          className="text-link-btn"
+                          disabled={ekycState.isVerifying || ekycState.isSwitching}
+                          onClick={handleEkycUseEmail}
+                        >
+                          {ekycState.isSwitching ? "Switching..." : "Use an email code instead"}
+                        </button>
+                        <span>•</span>
+                        <button type="button" className="text-link-btn" onClick={() => handleModeSwitch("login")}>
+                          Sign In instead
+                        </button>
+                      </div>
+                    </>
+                  )}
                 </>
               )}
 

@@ -143,6 +143,11 @@ export const issuerApi = {
     return res.data;
   },
 
+  async getRevocationRegistry(revRegId) {
+    const res = await apiClient.get(ENDPOINTS.ISSUER.REVOCATION_REGISTRY_ITEM(revRegId));
+    return res.data;
+  },
+
   async revokeCredential(payload) {
     try {
       const res = await apiClient.post(ENDPOINTS.ISSUER.REVOCATION_REVOKE, payload);

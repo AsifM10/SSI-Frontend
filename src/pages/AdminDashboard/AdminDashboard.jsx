@@ -5,11 +5,9 @@ import {
   Tag,
   Modal,
   Button,
-  Form,
   Input,
   Select,
   message,
-  Switch,
   Space,
   Card,
   Descriptions,
@@ -19,6 +17,7 @@ import {
   Badge,
   Collapse,
 } from "antd";
+import { normalizePhone } from "../../utils/phone";
 import {
   SettingOutlined,
   UsergroupAddOutlined,
@@ -119,7 +118,6 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
   const [customPhoneInput, setCustomPhoneInput] = useState("");
   const [isSavingPhone, setIsSavingPhone] = useState(false);
 
-  const [tenantConfigForm] = Form.useForm();
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -297,11 +295,12 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
   };
 
   const handleSaveCustomPhone = async () => {
-    const cleanNum = customPhoneInput.trim();
-    if (!cleanNum) {
-      message.warning("Please enter a valid phone number");
+    const phone = normalizePhone(customPhoneInput);
+    if (!phone.ok) {
+      message.warning(phone.message);
       return;
     }
+    const cleanNum = phone.value;
     setIsSavingPhone(true);
     try {
       const targetUser = selectedRequestForReview;
@@ -471,35 +470,7 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
   // Configure Tenant
   const handleOpenTenantConfig = (tenant) => {
     setSelectedTenantForConfig(tenant);
-    tenantConfigForm.setFieldsValue({
-      canBecomeIssuer: tenant.canBecomeIssuer,
-      enable_ledger_switch: tenant.enable_ledger_switch,
-    });
     setIsTenantModalOpen(true);
-  };
-
-  const handleSaveTenantConfig = async (values) => {
-    if (!selectedTenantForConfig) return;
-    try {
-      const res = await adminService.updateTenantConfig(selectedTenantForConfig.tenant_id, values);
-      if (res?.success) {
-        message.success("Organization settings saved");
-        setIsTenantModalOpen(false);
-        await loadData();
-      }
-    } catch {
-      message.error("The organization settings could not be saved");
-    }
-  };
-
-  const handleDeleteTenant = async (tenantId) => {
-    try {
-      await adminService.deleteTenant(tenantId);
-      message.success("Organization removed");
-      await loadData();
-    } catch {
-      message.error("The organization could not be removed");
-    }
   };
 
   const isUserApproved = (record) => {
@@ -1003,15 +974,11 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
       ),
     },
     {
-      title: "Enabled Capabilities",
-      key: "capabilities",
+      title: "Role",
+      dataIndex: "role",
+      key: "role",
       width: 200,
-      render: (_, r) => (
-        <Space size={4} wrap>
-          {r.canBecomeIssuer ? <Tag color="blue">Can issue documents</Tag> : <Tag color="default">Can only verify</Tag>}
-          {r.enable_ledger_switch && <Tag>Can switch networks</Tag>}
-        </Space>
-      ),
+      render: (role) => <Tag color={role === "issuer" ? "blue" : "default"}>{roleLabel(role)}</Tag>,
     },
     {
       title: "Network",
@@ -1024,27 +991,13 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
       ),
     },
     {
-      title: "Access key",
-      dataIndex: "api_key_masked",
-      key: "api_key_masked",
-      width: 180,
-      render: (k) => (
-        <div>
-          <Tag color="green">Configured</Tag>
-          <span className="mono-subtext" style={{ fontSize: 11, marginLeft: 4 }}>
-            {k || "sk_live_****"}
-          </span>
-        </div>
-      ),
-    },
-    {
       title: "Actions",
       key: "actions",
       width: 120,
       align: "right",
       render: (_, record) => (
         <Button size="small" icon={<SettingOutlined />} onClick={() => handleOpenTenantConfig(record)}>
-          Configure
+          Details
         </Button>
       ),
     },
@@ -2104,7 +2057,7 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
           title={
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
               <SettingOutlined style={{ color: "var(--primary-color)" }} />
-              <span>Configure Tenant: {selectedTenantForConfig?.tenant_name}</span>
+              <span>Organization: {selectedTenantForConfig?.tenant_name}</span>
             </div>
           }
           open={isTenantModalOpen}
@@ -2114,63 +2067,21 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
           footer={null}
           destroyOnHidden
         >
-          <Form
-            form={tenantConfigForm}
-            layout="vertical"
-            onFinish={handleSaveTenantConfig}
-            style={{ marginTop: 16 }}
-          >
-            <Form.Item
-              name="canBecomeIssuer"
-              label="Can issue documents"
-              valuePropName="checked"
-              extra="Lets this organization create document templates and issue documents."
-            >
-              <Switch checkedChildren="Enabled" unCheckedChildren="Disabled" />
-            </Form.Item>
-
-            <Form.Item
-              name="enable_ledger_switch"
-              label="Can switch networks"
-              valuePropName="checked"
-              extra="Lets this organization use more than one network."
-            >
-              <Switch checkedChildren="Enabled" unCheckedChildren="Disabled" />
-            </Form.Item>
-
-            <div style={{ padding: 12, background: "var(--surface-2)", borderRadius: 8, marginBottom: 20 }}>
-              <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>
-                <div><strong>Account reference:</strong> <code>{selectedTenantForConfig?.tenant_id}</code></div>
-                <div><strong>Wallet ID:</strong> <code>{selectedTenantForConfig?.wallet_id}</code></div>
-                <div><strong>Access key:</strong> <Tag color="green">Set and hidden</Tag></div>
-              </div>
-            </div>
-
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <Popconfirm
-                title="Remove this organization?"
-                description="Its account is removed from the active list."
-                onConfirm={() => {
-                  handleDeleteTenant(selectedTenantForConfig?.tenant_id);
-                  setIsTenantModalOpen(false);
-                }}
-                okText="Remove"
-                okType="danger"
-                cancelText="Cancel"
-              >
-                <Button danger type="text">
-                  Delete Tenant
-                </Button>
-              </Popconfirm>
-
-              <Space>
-                <Button onClick={() => setIsTenantModalOpen(false)}>Cancel</Button>
-                <Button type="primary" htmlType="submit" style={{ background: "var(--primary-dark)", borderColor: "var(--primary-color)" }}>
-                  Save Configuration
-                </Button>
-              </Space>
-            </div>
-          </Form>
+          {/* Read-only: the backend has no endpoint to change or delete an organization's agent. */}
+          <div style={{ padding: 12, background: "var(--surface-2)", borderRadius: 8, margin: "16px 0", fontSize: 13 }}>
+            <div><strong>Role:</strong> {roleLabel(selectedTenantForConfig?.role)}</div>
+            <div><strong>Account reference:</strong> <code>{selectedTenantForConfig?.tenant_id}</code></div>
+            <div><strong>Public DID:</strong> <code>{selectedTenantForConfig?.did || "Not set up yet"}</code></div>
+            <div><strong>Status:</strong> {selectedTenantForConfig?.is_active ? "Active" : "Inactive"}</div>
+            {selectedTenantForConfig?.created_at && (
+              <div><strong>Registered:</strong> {new Date(selectedTenantForConfig.created_at).toLocaleDateString()}</div>
+            )}
+          </div>
+          <Alert
+            type="info"
+            showIcon
+            message="To suspend or reactivate this organization, use the Users tab."
+          />
         </Modal>
 
         {/* ========================================================= */}

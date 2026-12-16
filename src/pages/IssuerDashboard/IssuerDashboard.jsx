@@ -1283,11 +1283,21 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
   const safeActivities = Array.isArray(activities) ? activities : [];
   const safeSchemas = Array.isArray(schemas) ? schemas : [];
 
-  const filteredActivities = safeActivities.filter(
-    (a) =>
-      String(a?.id || a?.cred_ex_id || "").toLowerCase().includes(searchFilter.toLowerCase()) ||
-      String(a?.holderDid || a?.holder_did || a?.holderName || "").toLowerCase().includes(searchFilter.toLowerCase())
-  );
+  // Search every column a person can read: reference, document, who it went to, status.
+  // (It used to check only the first of DID / name, so names never matched.)
+  const searchText = searchFilter.trim().toLowerCase();
+  const filteredActivities = searchText
+    ? safeActivities.filter((a) =>
+        [
+          a?.id, a?.cred_ex_id, a?.credExId,
+          a?.credentialDefinition, a?.credentialDefinitionId, a?.raw?.schema_name, a?.raw?.display_title,
+          a?.holderName, a?.holderDid, a?.raw?.holder_name, a?.raw?.holder_username, a?.raw?.holder_did,
+          a?.displayStatus,
+        ]
+          .filter(Boolean)
+          .some((v) => String(v).toLowerCase().includes(searchText))
+      )
+    : safeActivities;
 
   const activeCredDefSchema = safeSchemas.find(
     (s) =>
@@ -2205,18 +2215,19 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
                         <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
                           <Input
                             prefix={<SearchOutlined style={{ color: "var(--text-muted)" }} />}
-                            placeholder="Search by reference or person"
+                            placeholder="Search by reference, document or person"
                             value={searchFilter}
                             onChange={(e) => setSearchFilter(e.target.value)}
                             style={{ width: 250, borderRadius: 8 }}
                             allowClear
                           />
-                          <Button
-                            icon={<DeploymentUnitOutlined />}
-                            onClick={() => setIsBatchModalOpen(true)}
-                          >
-                            Issue to many
-                          </Button>
+                          {/* Off until the batch form collects each person's details: it sent empty
+                              ones in a shape the backend ignores, so nothing was ever issued. */}
+                          <Tooltip title="Coming soon. Issue one at a time for now.">
+                            <Button icon={<DeploymentUnitOutlined />} disabled>
+                              Issue to many
+                            </Button>
+                          </Tooltip>
                           <Button
                             icon={<SafetyCertificateOutlined />}
                             onClick={() => setIsRevocationModalOpen(true)}
@@ -3002,6 +3013,7 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
           visible={isRevocationModalOpen}
           onClose={() => setIsRevocationModalOpen(false)}
           credDefs={credDefs}
+          issued={activities}
         />
       </div>
     </DashboardLayout>

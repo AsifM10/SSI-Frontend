@@ -1060,6 +1060,8 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
           };
           setSelectedRecordForDetails(updated);
         }
+      } else {
+        message.error(res?.message || "It could not be rejected");
       }
     } catch (err) {
       message.error(describeApiError(err, "It could not be rejected"));

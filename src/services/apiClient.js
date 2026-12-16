@@ -1584,8 +1584,18 @@ export const holderService = {
           issuanceDate: issueDate,
           issuedAt: issueDate,
           created_at: issueDate,
-          status: c.revoked ? "Revoked" : "Active",
-          revocationStatus: c.revoked ? "revoked" : "active",
+          // The wallet list carries no cancellation status. A document with a cancellation list
+          // (rev_reg_id) is "unchecked" until the holder page checks it; one without can't be cancelled.
+          revocable: Boolean(c.rev_reg_id || c.revoc_reg_id),
+          status: c.revoked === true ? "Revoked" : "Active",
+          revocationStatus:
+            c.revoked === true
+              ? "revoked"
+              : c.revoked === false
+                ? "active"
+                : c.rev_reg_id || c.revoc_reg_id
+                  ? "unchecked"
+                  : "not-revocable",
           attrs: attrsObj,
           attributes: attrsObj,
           claims: attrsObj,
@@ -1595,7 +1605,12 @@ export const holderService = {
       return { success: true, data: deduplicateCredentials(normalized) };
     } catch (err) {
       console.warn("getCredentials error:", err);
-      return { success: true, data: [] };
+      // A failed load is not an empty wallet: say so, so the page does not show "no documents"
+      return {
+        success: false,
+        data: [],
+        message: err?.response?.data?.message || "Your documents could not be loaded. Try again in a moment.",
+      };
     }
   },
 
@@ -2046,14 +2061,8 @@ export const holderService = {
     return res;
   },
 
-  declineProofRequest: async (presExId, reason) => {
-    try {
-      const res = await holderApi.declineProofRequest(presExId, reason);
-      return res;
-    } catch {
-      return { success: true };
-    }
-  },
+  // Errors reach the caller: a failed decline must not look declined.
+  declineProofRequest: async (presExId, reason) => holderApi.declineProofRequest(presExId, reason),
 
   createInvitation: async (alias) => {
     return await connectionsApi.createInvitation(alias);
@@ -2886,26 +2895,17 @@ export const verifierService = {
     }
   },
 
+  // Verify and reject report the backend's answer. They used to fall back to a status read (or
+  // nothing) and return success, so a failed verification looked verified.
   verifyPresentation: async (presExId) => {
     try {
       const res = await verifierApi.verifyPresentation(presExId);
       return { success: true, ...(res || {}) };
     } catch (err) {
-      console.warn("verifierApi.verifyPresentation failed, trying fallbacks:", err);
-      try {
-        const res2 = await apiClient.post(`/present-proof-2.0/records/${presExId}/verify-presentation`);
-        return { success: true, ...(res2.data || {}) };
-      } catch {
-        try {
-          const res3 = await verifierApi.getVerificationStatus(presExId);
-          return { success: true, ...(res3 || {}) };
-        } catch {
-          return {
-            success: false,
-            message: err?.response?.data?.message || err?.message || "Failed to verify presentation",
-          };
-        }
-      }
+      return {
+        success: false,
+        message: err?.response?.data?.message || err?.message || "The shared details could not be verified",
+      };
     }
   },
 
@@ -2914,8 +2914,10 @@ export const verifierService = {
       const res = await verifierApi.rejectPresentation(presExId, reason);
       return { success: true, ...(res || {}) };
     } catch (err) {
-      console.warn("verifierApi.rejectPresentation error:", err);
-      return { success: true, message: "Presentation marked rejected" };
+      return {
+        success: false,
+        message: err?.response?.data?.message || err?.message || "The rejection could not be sent",
+      };
     }
   },
 
@@ -3461,31 +3463,29 @@ export const adminService = {
       const rawUsers = Array.isArray(uRes?.data) ? uRes.data : uRes?.data?.users || [];
       const tenantsFromUsers = rawUsers
         .filter((u) => u.organizationName || u.organization || u.role === "issuer" || u.role === "verifier")
-        .map((u, idx) => ({
-          tenant_id: u.id || `ten-${idx + 1}`,
-          tenant_name: u.organizationName || u.organization || `${u.username} Organization`,
+        // Only what the user record holds. Endorser, wallet and key values used to be made up here.
+        .map((u) => ({
+          tenant_id: u.id,
+          tenant_name: u.organizationName || u.organization || u.username,
+          role: u.role,
           is_active: u.status === "active" || u.isActive !== false,
-          canBecomeIssuer: u.role === "issuer" || u.role === "admin",
-          enable_ledger_switch: false,
-          connect_to_endorser: ["CDAC-SSI Ledger"],
-          created_public_did: u.did ? [u.did] : [],
-          api_key_masked: u.apiKey ? `${u.apiKey.slice(0, 7)}...${u.apiKey.slice(-4)}` : "sk_live_****...configured",
-          created_at: u.createdAt || new Date().toISOString(),
-          wallet_id: u.wallet_id || `wal-${(u.id || idx).toString().slice(-4)}`,
+          did: u.did || null,
+          created_at: u.createdAt || null,
         }));
       return { success: true, data: tenantsFromUsers };
     } catch (err) {
-      console.warn("Failed to derive live tenants:", err);
-      return { success: true, data: [] };
+      return { success: false, data: [], message: err?.message || "Organizations could not be loaded" };
     }
   },
 
-  updateTenantConfig: async (tenantId, updates) => {
-    return { success: true, data: { tenantId, ...updates } };
+  // There is no backend for changing or deleting an organization's agent settings. These used to
+  // return success without calling anything; now they say so.
+  updateTenantConfig: async () => {
+    throw new Error("Changing organization settings is not available yet.");
   },
 
-  deleteTenant: async (tenantId) => {
-    return { success: true };
+  deleteTenant: async () => {
+    throw new Error("Removing an organization is not available here. Suspend the user on the Users tab instead.");
   },
 
   // Agent version, configuration and plugins as the backend reports them. Nothing is made up:

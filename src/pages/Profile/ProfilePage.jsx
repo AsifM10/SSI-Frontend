@@ -16,7 +16,10 @@ import {
   Progress,
   Badge,
   Select,
+  Modal,
+  Alert,
 } from "antd";
+import { normalizePhone, phoneFormRule } from "../../utils/phone";
 import {
   UserOutlined,
   LockOutlined,
@@ -216,6 +219,8 @@ export const ProfilePage = () => {
   const [savingProfile, setSavingProfile] = useState(false);
   const [changingPass, setChangingPass] = useState(false);
   const [creatingKey, setCreatingKey] = useState(false);
+  // A new or replaced key is returned once by the API and never again: show it until saved.
+  const [shownApiKey, setShownApiKey] = useState(null);
   const [passwordInput, setPasswordInput] = useState("");
 
   const currentRole = (profileData?.role || user?.role || "holder").toLowerCase();
@@ -291,12 +296,15 @@ export const ProfilePage = () => {
 
   const handleUpdateProfile = async (values) => {
     setSavingProfile(true);
+    // Saved in one form (+91XXXXXXXXXX); the form rule has already checked it.
+    const phoneCheck = values.phone ? normalizePhone(values.phone) : null;
+    const phoneValue = phoneCheck?.ok ? phoneCheck.value : values.phone || "";
     const payload = {
       first_name: values.first_name || "",
       last_name: values.last_name || "",
       contactEmail: values.email || "",
-      phone: values.phone || "",
-      contactPhone: values.phone || "",
+      phone: phoneValue,
+      contactPhone: phoneValue,
       designation: values.designation || "",
       organizationName: values.organization || "",
       organizationType: values.organizationType || "",
@@ -408,8 +416,10 @@ export const ProfilePage = () => {
   const handleCreateApiKey = async (values) => {
     setCreatingKey(true);
     try {
-      await profileApi.createApiKey(values.name);
-      message.success("Access key created");
+      const res = await profileApi.createApiKey(values.name);
+      const raw = res?.data?.rawKey || res?.data?.apiKey;
+      if (raw) setShownApiKey({ name: res?.data?.name || values.name, key: raw });
+      else message.success("Access key created");
       formApiKey.resetFields();
       fetchApiKeys();
     } catch (err) {
@@ -433,8 +443,10 @@ export const ProfilePage = () => {
 
   const handleRotateApiKey = async (id, name) => {
     try {
-      await profileApi.rotateApiKey(id, name);
-      message.success("Access key replaced");
+      const res = await profileApi.rotateApiKey(id, name);
+      const raw = res?.data?.rawKey || res?.data?.apiKey;
+      if (raw) setShownApiKey({ name: res?.data?.name || name, key: raw, replaced: true });
+      else message.success("Access key replaced");
       fetchApiKeys();
     } catch (err) {
       message.error(describeApiError(err, "The access key could not be replaced. The old key is still active."));
@@ -751,10 +763,12 @@ export const ProfilePage = () => {
                         </Form.Item>
                       </Col>
                       <Col xs={24} md={12}>
-                        <Form.Item name="phone" label="Phone Number">
+                        <Form.Item name="phone" label="Phone Number" rules={[phoneFormRule]} validateTrigger="onBlur">
                           <Input
+                            type="tel"
+                            maxLength={25}
                             prefix={<PhoneOutlined className="input-prefix-muted" />}
-                            placeholder="Enter phone number"
+                            placeholder="+91 98765 43210"
                           />
                         </Form.Item>
                       </Col>
@@ -1129,6 +1143,36 @@ export const ProfilePage = () => {
           </main>
         </div>
       </div>
+
+      <Modal
+        title={`Access key "${shownApiKey?.name || ""}"`}
+        open={!!shownApiKey}
+        closable={false}
+        maskClosable={false}
+        keyboard={false}
+        destroyOnHidden
+        footer={[
+          <Button key="copy" icon={<CopyOutlined />} onClick={() => copyToClipboard(shownApiKey?.key, "Access key")}>
+            Copy access key
+          </Button>,
+          <Button key="done" type="primary" onClick={() => setShownApiKey(null)}>
+            I've saved it
+          </Button>,
+        ]}
+      >
+        <Alert
+          type="warning"
+          showIcon
+          message="Copy this access key now. It will not be shown again."
+          description={
+            shownApiKey?.replaced
+              ? "The old key no longer works. Anyone with this key can act as your account through the API."
+              : "Anyone with this key can act as your account through the API. Keep it on your app's server."
+          }
+          style={{ marginBottom: 12 }}
+        />
+        <Input.TextArea value={shownApiKey?.key || ""} readOnly autoSize style={{ fontFamily: "var(--font-mono)" }} />
+      </Modal>
     </DashboardLayout>
   );
 };

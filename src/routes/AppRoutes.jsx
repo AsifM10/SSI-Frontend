@@ -5,13 +5,12 @@ import RoleGuard from "./RoleGuard";
 import PublicOnly from "./PublicOnly";
 import { PORTAL_ROLES as ALL_ROLES } from "../utils/roles";
 import Home from "../pages/Home/Home";
-import RoleSelection from "../pages/RoleSelection/RoleSelection";
 import LoginPage from "../pages/LoginPage/LoginPage";
-import CheckStatus from "../pages/CheckStatus/CheckStatus";
 const IssuerDashboard = lazy(() => import("../pages/IssuerDashboard/IssuerDashboard"));
 const HolderDashboard = lazy(() => import("../pages/HolderDashboard/HolderDashboard"));
 const VerifierDashboard = lazy(() => import("../pages/VerifierDashboard/VerifierDashboard"));
 const VerifierPlugins = lazy(() => import("../pages/VerifierPlugins/VerifierPlugins"));
+const VerifierQrCodes = lazy(() => import("../pages/VerifierQrCodes/VerifierQrCodes"));
 const AdminDashboard = lazy(() => import("../pages/AdminDashboard/AdminDashboard"));
 const ProfilePage = lazy(() => import("../pages/Profile/ProfilePage"));
 const NotificationsPage = lazy(() => import("../pages/Notifications/NotificationsPage"));
@@ -28,8 +27,9 @@ export default function AppRoutes() {
         {/* Public Routes             */}
         {/* ========================= */}
         <Route path="/" element={<PublicOnly><Home /></PublicOnly>} />
-        <Route path="/role-selection" element={<PublicOnly><RoleSelection /></PublicOnly>} />
-        <Route path="/check-status" element={<CheckStatus />} />
+        {/* Portal choice, registration and the status check all live on the login page now. */}
+        <Route path="/role-selection" element={<Navigate to="/login" replace />} />
+        <Route path="/check-status" element={<LoginPage key="check-status" role="holder" initialMode="check-status" />} />
 
         {/* Public Login Routes (Role specific & unified) */}
         <Route path="/login" element={<LoginPage role="issuer" />} />
@@ -211,6 +211,14 @@ export default function AppRoutes() {
           element={
             <RoleGuard allowedRoles={["verifier"]}>
               <VerifierDashboard activeTab="history" />
+            </RoleGuard>
+          }
+        />
+        <Route
+          path="/verifier-qr-codes"
+          element={
+            <RoleGuard allowedRoles={["verifier"]}>
+              <VerifierQrCodes />
             </RoleGuard>
           }
         />

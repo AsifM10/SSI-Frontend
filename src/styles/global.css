@@ -362,9 +362,13 @@ body {
    Guarantees that close buttons, footer actions, and backdrop clicks always work.
    ========================================================================== */
 
-/* 1. Modal Wrapper: Center modal card vertically and horizontally; keep pointer events active */
-.ant-modal-wrap {
+/* 1. Modal Wrapper: Center modal card vertically and horizontally; keep pointer events active.
+   Only while open: antd hides a closed modal with an inline display:none, which a plain
+   !important rule would override, leaving the closed modal on screen and catching clicks. */
+.ant-modal-wrap:not([style*="display: none"]) {
   display: flex !important;
+}
+.ant-modal-wrap {
   align-items: center !important;
   justify-content: center !important;
   overflow-y: auto !important;

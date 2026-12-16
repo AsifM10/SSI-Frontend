@@ -14,6 +14,7 @@ import {
   BellOutlined,
   UserOutlined,
   AppstoreAddOutlined,
+  QrcodeOutlined,
 } from "@ant-design/icons";
 import { NavLink } from "react-router-dom";
 import { useAuth } from "../../context/AuthContext";
@@ -73,6 +74,7 @@ const Sidebar = ({ collapsed, role, onNavClick }) => {
       title: "Verification",
       items: [
         { key: "verifier-proof-requests", path: "/verifier-proof-requests", icon: EyeOutlined, label: "Verification requests" },
+        { key: "verifier-qr-codes", path: "/verifier-qr-codes", icon: QrcodeOutlined, label: "QR codes" },
         { key: "verifier-history", path: "/verifier-history", icon: AuditOutlined, label: "Verification history" },
         { key: "verifier-connections", path: "/verifier-connections", icon: UsergroupAddOutlined, label: "Connected people" },
         { key: "verifier-plugins", path: "/verifier-plugins", icon: AppstoreAddOutlined, label: "Add-ons" },

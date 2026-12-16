@@ -12,12 +12,15 @@ import {
   Space,
   Tooltip,
   Popconfirm,
-  Form,
+  Alert,
+  Spin,
 } from "antd";
 import {
   WalletOutlined,
   SafetyCertificateOutlined,
   CheckCircleOutlined,
+  CloseCircleOutlined,
+  ClockCircleOutlined,
   CheckCircleFilled,
   TeamOutlined,
   FileDoneOutlined,
@@ -27,7 +30,6 @@ import {
   EyeOutlined,
   DeleteOutlined,
   LinkOutlined,
-  ShareAltOutlined,
   LockOutlined,
   InfoCircleOutlined,
   CopyOutlined,
@@ -42,6 +44,7 @@ import CredentialDetailsModal from "../../components/modals/CredentialDetailsMod
 import CredentialLocations from "../../components/CredentialLocations/CredentialLocations";
 import { describeApiError } from "../../utils/apiErrors";
 import { holderService, deduplicateCredentials, getCleanClaimTags } from "../../services/apiClient";
+import { holderApi } from "../../services/api";
 import { websocketClient } from "../../services/websocket";
 import "./HolderDashboard.css";
 import { pageTitle, PORTAL_NAMES, roleLabel } from "../../copy/terms";
@@ -104,10 +107,45 @@ export const getCredentialClaimValue = (cred, attrName) => {
   return undefined;
 };
 
+/**
+ * Plain wording for one activity row. The API's own titles are technical ("Proof Presentation
+ * Shared"); this reads the type and state instead. ACA-Py states come with - or _.
+ */
+const describeActivity = (a = {}) => {
+  const doc = a.schema_name ? a.schema_name.replace(/_/g, " ") : "A document";
+  const peer = a.peer_label && !["Peer", "Peer Agent", "Issuer", "Verifier"].includes(a.peer_label) ? a.peer_label : "";
+  const state = String(a.status || "").toLowerCase().replace(/_/g, "-");
+  switch (a.activity_type) {
+    case "credential_received":
+      return { text: `${doc} received${peer ? ` from ${peer}` : ""}`, tone: "ok" };
+    case "credential_revoked":
+      return { text: `${doc} was cancelled${peer ? ` by ${peer}` : ""}`, tone: "bad" };
+    case "proof_presentation":
+      if (["presentation-sent", "done", "verified"].includes(state)) return { text: `You shared information with ${peer || "an organization"}`, tone: "ok" };
+      if (["abandoned", "declined", "rejected"].includes(state)) return { text: `You declined a request${peer ? ` from ${peer}` : ""}`, tone: "neutral" };
+      return { text: `${peer || "An organization"} asked you to share information`, tone: "neutral" };
+    case "connection_established":
+      return { text: `Connected with ${peer || "an organization"}`, tone: "neutral" };
+    default:
+      return { text: a.title || "Wallet activity", tone: "neutral" };
+  }
+};
+
 const HolderDashboard = ({ activeTab = "dashboard" }) => {
   const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
   const [credentials, setCredentials] = useState([]);
+  // Documents this holder asked for from the directory. null until loaded; an error is shown
+  // as such, never as an empty list.
+  const [myRequests, setMyRequests] = useState(null);
+  const [myRequestsError, setMyRequestsError] = useState("");
+  // Recent wallet activity for the overview. null until loaded.
+  const [activities, setActivities] = useState(null);
+  const [activitiesError, setActivitiesError] = useState("");
+  // Set when the server could read only part of the feed
+  const [activitiesIncomplete, setActivitiesIncomplete] = useState(false);
+  // Cancellation checks by document id: { state: "checking" | "active" | "revoked" | "error", at }
+  const [statusChecks, setStatusChecks] = useState({});
   const [connections, setConnections] = useState([]);
   const [offers, setOffers] = useState([]);
   const [proofRequests, setProofRequests] = useState([]);
@@ -127,14 +165,45 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
   const [selectedOfferForReview, setSelectedOfferForReview] = useState(null);
   const [selectedCredentialForView, setSelectedCredentialForView] = useState(null);
   const [isConnectionModalOpen, setIsConnectionModalOpen] = useState(false);
-  const [isShareProofModalOpen, setIsShareProofModalOpen] = useState(false);
 
   // Proof Request satisfaction & disclosure state
   const [selectedCredentialIdForProof, setSelectedCredentialIdForProof] = useState(null);
   const [revealedAttributes, setRevealedAttributes] = useState({});
 
   // Forms
-  const [shareProofForm] = Form.useForm();
+
+  const loadMyRequests = async () => {
+    try {
+      const res = await holderApi.getMyCredentialRequests();
+      const rows = Array.isArray(res?.data) ? res.data : [];
+      rows.sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0));
+      setMyRequests(rows);
+      setMyRequestsError("");
+    } catch (err) {
+      setMyRequestsError(describeApiError(err, "Your document requests could not be loaded"));
+    }
+  };
+
+  const loadActivities = async () => {
+    try {
+      const res = await holderApi.getActivities();
+      setActivities(Array.isArray(res?.data) ? res.data : []);
+      setActivitiesIncomplete(res?.incomplete === true);
+      setActivitiesError("");
+    } catch (err) {
+      setActivitiesError(describeApiError(err, "Recent activity could not be loaded"));
+    }
+  };
+
+  const handleCancelMyRequest = async (requestId) => {
+    try {
+      await holderApi.cancelMyCredentialRequest(requestId);
+      message.success("Request cancelled");
+      loadMyRequests();
+    } catch (err) {
+      message.error(describeApiError(err, "The request could not be cancelled"));
+    }
+  };
 
   const loadData = async ({ silent = false } = {}) => {
     if (!silent) setLoading(true);
@@ -150,6 +219,9 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
       if (credRes?.success) {
         const rawCreds = Array.isArray(credRes.data) ? credRes.data : [];
         setCredentials(deduplicateCredentials(rawCreds));
+      } else if (!silent) {
+        // Keep what is already shown; a silent refresh retries without another message
+        message.error(credRes?.message || "Your documents could not be loaded. Try again in a moment.");
       }
       if (connRes?.success) setConnections(Array.isArray(connRes.data) ? connRes.data : []);
       if (offerRes?.success) setOffers(Array.isArray(offerRes.data) ? offerRes.data : []);
@@ -157,6 +229,8 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
       if (didRes?.did) {
         setHolderDid(didRes.did);
       }
+      loadMyRequests();
+      loadActivities();
     } catch {
       message.error("Your documents could not be loaded. Try again in a moment.");
     } finally {
@@ -177,7 +251,7 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
   useEffect(
     () =>
       websocketClient.on("refresh", ({ kinds = [] } = {}) => {
-        if (kinds.some((k) => ["credential", "proof", "connection"].includes(k))) loadDataRef.current?.({ silent: true });
+        if (kinds.some((k) => ["credential", "proof", "connection", "credential_request"].includes(k))) loadDataRef.current?.({ silent: true });
       }),
     []
   );
@@ -332,23 +406,66 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
     }
   };
 
-  // Ad-hoc presentation handler
-  const handleShareProofSubmit = async (values) => {
+  const checkCredentialStatus = async (credId) => {
+    setStatusChecks((prev) => ({ ...prev, [credId]: { ...prev[credId], state: "checking" } }));
     try {
-      const res = await holderService.sharePresentation({
-        connectionId: values.connectionId,
-        credentialId: values.credentialId,
-        comment: values.comment || "Shared information",
-      });
-      if (res?.success) {
-        message.success("Your information was shared");
-        setIsShareProofModalOpen(false);
-        shareProofForm.resetFields();
-        loadData();
-      }
+      const res = await holderApi.getCredentialStatus(credId);
+      const revoked = res?.data?.revoked;
+      if (typeof revoked !== "boolean") throw new Error("no status");
+      setStatusChecks((prev) => ({ ...prev, [credId]: { state: revoked ? "revoked" : "active", at: new Date() } }));
     } catch {
-      message.error("Your information could not be shared");
+      setStatusChecks((prev) => ({ ...prev, [credId]: { state: "error", at: new Date() } }));
     }
+  };
+
+  // Check documents that can be cancelled when the Documents tab is open: one at a time, at most
+  // 25, each only once per page visit (Retry re-checks one).
+  useEffect(() => {
+    if (activeTab !== "credentials") return undefined;
+    const toCheck = credentials
+      .filter((c) => c.revocable && c.id && !statusChecks[c.id])
+      .slice(0, 25)
+      .map((c) => c.id);
+    if (toCheck.length === 0) return undefined;
+    let cancelled = false;
+    setStatusChecks((prev) => {
+      const next = { ...prev };
+      toCheck.forEach((id) => { next[id] = { state: "checking" }; });
+      return next;
+    });
+    (async () => {
+      for (const id of toCheck) {
+        if (cancelled) return;
+        await checkCredentialStatus(id);
+      }
+    })();
+    return () => { cancelled = true; };
+    // statusChecks is read only to skip documents already checked
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab, credentials]);
+
+  // One status for a stored document, used by the card and the table. "Valid" only after a check
+  // said so, or for a document its issuer cannot cancel.
+  const credentialStatus = (record) => {
+    const check = statusChecks[record?.id];
+    const time = check?.at ? check.at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
+    if (record?.revocationStatus === "revoked" || check?.state === "revoked") {
+      return { state: "revoked", tone: "bad", label: "Cancelled", title: time ? `The issuer cancelled it. Checked at ${time}.` : "The issuer cancelled it." };
+    }
+    if (!record?.revocable) return { state: "active", tone: "ok", label: "Valid", title: "The issuer cannot cancel this document." };
+    if (check?.state === "active") return { state: "active", tone: "ok", label: "Valid", title: `Not cancelled. Checked at ${time}.` };
+    if (check?.state === "error") {
+      return { state: "error", tone: "neutral", label: "Couldn't check", title: "The cancellation check did not run. It is not known whether the document is still valid." };
+    }
+    return { state: "checking", tone: "warn", label: "Checking...", title: "Checking whether the issuer cancelled it" };
+  };
+
+  // A document's status as last checked (the list itself has none)
+  const withCheckedStatus = (c) => {
+    const check = statusChecks[c?.id];
+    if (check?.state === "revoked") return { ...c, revocationStatus: "revoked", status: "revoked" };
+    if (check?.state === "active") return { ...c, revocationStatus: "active" };
+    return c;
   };
 
   const filteredCredentials = useMemo(() => {
@@ -791,6 +908,81 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
             </div>
 
 
+            {/* Recent activity: what happened in the wallet, newest first */}
+            <div className="content-card animate-in-d2" style={{ marginBottom: 20 }}>
+              <div className="issuance-subtab-toolbar">
+                <div>
+                  <h2 className="issuance-subtab-title">Recent activity</h2>
+                  <p className="issuance-subtab-desc">Documents you received, information you shared and organizations you connected to.</p>
+                </div>
+              </div>
+              {activitiesError ? (
+                <Alert
+                  type="error"
+                  showIcon
+                  message={activitiesError}
+                  action={<Button size="small" onClick={loadActivities}>Retry</Button>}
+                />
+              ) : activities === null ? (
+                <div style={{ textAlign: "center", padding: 20 }}>
+                  <Spin />
+                </div>
+              ) : activitiesIncomplete && activities.length === 0 ? (
+                <Alert
+                  type="warning"
+                  showIcon
+                  message="Your activity could not be fully loaded."
+                  action={<Button size="small" onClick={loadActivities}>Retry</Button>}
+                />
+              ) : activities.length === 0 ? (
+                <p style={{ color: "var(--text-muted)", margin: 0 }}>Nothing has happened in your wallet yet.</p>
+              ) : (
+                <>
+                {activitiesIncomplete && (
+                  <p style={{ color: "var(--text-muted)", fontSize: 12, margin: "0 0 8px" }}>
+                    Some activity could not be loaded, so this list may be missing items.
+                  </p>
+                )}
+                <ul className="holder-activity-list" style={{ listStyle: "none", margin: 0, padding: 0 }}>
+                  {activities.slice(0, 8).map((a) => {
+                    const { text, tone } = describeActivity(a);
+                    return (
+                      <li
+                        key={a.id}
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          gap: 12,
+                          padding: "10px 0",
+                          borderBottom: "1px solid var(--border-color)",
+                        }}
+                      >
+                        <span>
+                          <span
+                            aria-hidden="true"
+                            style={{
+                              display: "inline-block",
+                              width: 8,
+                              height: 8,
+                              borderRadius: "50%",
+                              marginRight: 10,
+                              background:
+                                tone === "bad" ? "var(--danger-text)" : tone === "ok" ? "var(--success-text)" : "var(--text-muted)",
+                            }}
+                          />
+                          {text}
+                        </span>
+                        <span style={{ color: "var(--text-muted)", fontSize: 12, whiteSpace: "nowrap" }}>
+                          {a.timestamp ? new Date(a.timestamp).toLocaleString() : ""}
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ul>
+                </>
+              )}
+            </div>
+
             {/* 5-Step Digital Wallet Workflow Guide */}
             <div className="about-holder-container animate-in-d2">
               <div className="about-header" style={{ borderBottom: "none", paddingBottom: 0 }}>
@@ -915,9 +1107,20 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
                   </div>
 
                   <div className="wallet-card-bottom">
-                    <span className="wallet-verified-tag">
-                      <CheckCircleOutlined /> W3C Verified
-                    </span>
+                    {/* The checked status, as in the table below. This said "W3C Verified" on every card. */}
+                    {(() => {
+                      const st = credentialStatus(cred);
+                      const icon = st.tone === "ok" ? <CheckCircleOutlined /> : st.tone === "bad" ? <CloseCircleOutlined /> : <ClockCircleOutlined />;
+                      return (
+                        <span
+                          className="wallet-verified-tag"
+                          title={st.title}
+                          style={st.tone === "bad" ? { background: "rgba(220, 38, 38, 0.85)" } : undefined}
+                        >
+                          {icon} {st.label}
+                        </span>
+                      );
+                    })()}
                     <span className="wallet-date">
                       Issued: {new Date(cred.issueDate || cred.issuedAt).toLocaleDateString()}
                     </span>
@@ -962,9 +1165,22 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
                     title: "Status",
                     dataIndex: "revocationStatus",
                     key: "revocationStatus",
-                    width: 120,
-                    render: (rev) =>
-                      rev === "revoked" ? <StatusTag tone="bad" label="Cancelled" /> : <StatusTag tone="ok" label="Valid" />,
+                    width: 160,
+                    // "Valid" only after a check said so, or for a document that cannot be cancelled.
+                    render: (_, record) => {
+                      const st = credentialStatus(record);
+                      if (st.state === "error") {
+                        return (
+                          <Space size={4}>
+                            <StatusTag tone={st.tone} label={st.label} title={st.title} />
+                            <Button type="link" size="small" style={{ padding: 0 }} onClick={() => checkCredentialStatus(record.id)}>
+                              Retry
+                            </Button>
+                          </Space>
+                        );
+                      }
+                      return <StatusTag tone={st.tone} label={st.label} title={st.title} />;
+                    },
                   },
                   {
                     title: "Actions",
@@ -1043,6 +1259,90 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
           </div>
         )}
 
+        {activeTab === "offers" && (
+          <div className="content-card animate-in-d1" style={{ marginTop: 20 }}>
+            <div className="issuance-subtab-toolbar">
+              <div>
+                <h2 className="issuance-subtab-title">My document requests ({myRequests?.length ?? 0})</h2>
+                <p className="issuance-subtab-desc">
+                  Documents you asked for in the directory. When an organization approves one, it appears above to accept.
+                </p>
+              </div>
+            </div>
+            {myRequestsError ? (
+              <Alert
+                type="error"
+                showIcon
+                message={myRequestsError}
+                action={<Button size="small" onClick={loadMyRequests}>Retry</Button>}
+              />
+            ) : (
+              <Table
+                dataSource={myRequests || []}
+                rowKey="id"
+                loading={myRequests === null}
+                pagination={false}
+                className="issuance-table"
+                scroll={{ x: 800 }}
+                locale={{ emptyText: "You have not asked for a document yet. Find one in the directory." }}
+                columns={[
+                  {
+                    title: "Document",
+                    key: "schema",
+                    render: (_, r) => <strong>{r.schema_name || r.schema_id}</strong>,
+                  },
+                  {
+                    title: "Organization",
+                    key: "issuer",
+                    render: (_, r) => r.issuer_organization || r.issuer_username || "",
+                  },
+                  {
+                    title: "Asked on",
+                    key: "created",
+                    width: 130,
+                    render: (_, r) => (r.created_at ? new Date(r.created_at).toLocaleDateString() : ""),
+                  },
+                  {
+                    title: "Status",
+                    key: "status",
+                    width: 190,
+                    render: (_, r) => {
+                      const st = String(r.status || "").toUpperCase();
+                      if (["INPUTS_REQUIRED"].includes(st)) return <StatusTag tone="warn" label="Details needed" />;
+                      if (["PENDING_APPROVAL", "PENDING_ISSUER_REVIEW"].includes(st)) return <StatusTag tone="warn" label="Waiting for the organization" />;
+                      if (st === "OFFER_SENT") return <StatusTag tone="ok" label="Approved, accept it above" />;
+                      if (["ISSUED", "DONE"].includes(st)) return <StatusTag tone="ok" label="Issued" />;
+                      if (st === "REJECTED") return <StatusTag tone="bad" label="Not approved" title={r.rejection_reason || undefined} />;
+                      if (st === "FAILED") return <StatusTag tone="bad" label="Failed" />;
+                      return <StatusTag tone="neutral" label={st ? st.toLowerCase().replace(/_/g, " ") : "Unknown"} />;
+                    },
+                  },
+                  {
+                    title: "",
+                    key: "actions",
+                    width: 120,
+                    align: "right",
+                    render: (_, r) =>
+                      ["INPUTS_REQUIRED", "PENDING_APPROVAL", "PENDING_ISSUER_REVIEW"].includes(String(r.status || "").toUpperCase()) ? (
+                        <Popconfirm
+                          title="Cancel this request?"
+                          description="The organization will no longer see it."
+                          okText="Cancel request"
+                          cancelText="Keep it"
+                          onConfirm={() => handleCancelMyRequest(r.id)}
+                        >
+                          <Button size="small" danger>Cancel</Button>
+                        </Popconfirm>
+                      ) : r.status?.toUpperCase() === "REJECTED" && r.rejection_reason ? (
+                        <span style={{ fontSize: 12, color: "var(--text-muted)" }}>{r.rejection_reason}</span>
+                      ) : null,
+                  },
+                ]}
+              />
+            )}
+          </div>
+        )}
+
         {/* ========================================================= */}
         {/* 4. TAB: PROOF REQUESTS (Renamed from Proof Inquiries)     */}
         {/* ========================================================= */}
@@ -1055,9 +1355,6 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
                   Organizations asking to check some of your information.
                 </p>
               </div>
-              <Button icon={<ShareAltOutlined />} onClick={() => setIsShareProofModalOpen(true)}>
-                Share information
-              </Button>
             </div>
 
             <Table
@@ -1398,11 +1695,27 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
                     <span style={{ fontSize: 12, fontWeight: 600, display: "block", marginBottom: 4 }}>
                       Checks done without showing the value:
                     </span>
-                    {requestedPredicates.map((p, idx) => (
-                      <div key={idx} style={{ fontSize: 12, color: "var(--text-secondary)" }}>
-                        • <code>{p.name} {p.p_type} {p.p_value}</code> — <Tag color="success">Met</Tag>
-                      </div>
-                    ))}
+                    {requestedPredicates.map((p, idx) => {
+                      // Check the condition against the chosen document's value. It used to say
+                      // "Met" for every condition, even when the value did not meet it.
+                      const raw = getCredentialClaimValue(currentProofCredential, p.name);
+                      const value = Number(raw);
+                      const limit = Number(p.p_value);
+                      const checks = { ">=": value >= limit, ">": value > limit, "<=": value <= limit, "<": value < limit };
+                      const known = raw !== undefined && raw !== "" && Number.isFinite(value) && p.p_type in checks;
+                      return (
+                        <div key={idx} style={{ fontSize: 12, color: "var(--text-secondary)" }}>
+                          • <code>{p.name} {p.p_type} {p.p_value}</code> —{" "}
+                          {!known ? (
+                            <Tag>Checked when you share</Tag>
+                          ) : checks[p.p_type] ? (
+                            <Tag color="success">Met</Tag>
+                          ) : (
+                            <Tag color="error">Not met</Tag>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -1434,63 +1747,13 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
           )}
         </Modal>
 
-        {/* ========================================================= */}
-        {/* MODAL 3: SHARE PROOF AD-HOC                               */}
-        {/* ========================================================= */}
-        <Modal
-          title={
-            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <ShareAltOutlined style={{ color: "var(--primary-color)" }} />
-              <span>Share information</span>
-            </div>
-          }
-          open={isShareProofModalOpen}
-          onCancel={() => setIsShareProofModalOpen(false)}
-          maskClosable={true}
-          keyboard={true}
-          footer={null}
-          destroyOnHidden
-        >
-          <Form form={shareProofForm} layout="vertical" onFinish={handleShareProofSubmit} style={{ marginTop: 16 }}>
-            <Form.Item name="connectionId" label="Share with" rules={[{ required: true, message: "Choose an organization" }]}>
-              <Select placeholder="Choose an organization">
-                {connections.map((c) => (
-                  <Option key={c.connection_id || c.id} value={c.connection_id || c.id}>
-                    {c.their_label || c.peerName || "Connected organization"}
-                  </Option>
-                ))}
-              </Select>
-            </Form.Item>
-
-            <Form.Item name="credentialId" label="Document" rules={[{ required: true, message: "Choose a document" }]}>
-              <Select placeholder="Choose a document">
-                {credentials.map((c) => (
-                  <Option key={c.id} value={c.id}>
-                    {c.credentialDefinition || c.type} (Issued by {c.issuerName || c.issuer})
-                  </Option>
-                ))}
-              </Select>
-            </Form.Item>
-
-            <Form.Item name="comment" label="Note (optional)">
-              <Input placeholder="e.g. Degree certificate for a job application" />
-            </Form.Item>
-
-            <div style={{ display: "flex", justifyContent: "flex-end", gap: 10, marginTop: 24 }}>
-              <Button onClick={() => setIsShareProofModalOpen(false)}>Close</Button>
-              <Button type="primary" htmlType="submit" style={{ background: "var(--primary-color)" }}>
-                Share
-              </Button>
-            </div>
-          </Form>
-        </Modal>
 
         {/* Modal 4: Inspect Credential Claims */}
         <CredentialDetailsModal
           open={Boolean(selectedCredentialForView)}
           visible={Boolean(selectedCredentialForView)}
           onClose={() => setSelectedCredentialForView(null)}
-          credential={selectedCredentialForView}
+          credential={selectedCredentialForView ? withCheckedStatus(selectedCredentialForView) : null}
         />
 
         {/* Modal 5: Connection Manager */}
