@@ -9,8 +9,8 @@ const DEFAULT_API_TARGET = 'http://10.210.13.22:5000'
 
 // Headers for the HTML/JS the dev and preview servers send. Scripts and styles are not
 // restricted here because the dev server injects inline scripts for hot reload, and antd
-// writes inline styles; a production web server should add a full CSP (see
-// docs/security-review-2026-12-15.md, M4).
+// writes inline styles; the production web server adds the full CSP (see
+// deploy/nginx/snippets/ssi-security-headers.conf).
 const SECURITY_HEADERS = {
   'Content-Security-Policy': "frame-ancestors 'self'; object-src 'none'; base-uri 'self'",
   'X-Frame-Options': 'SAMEORIGIN',

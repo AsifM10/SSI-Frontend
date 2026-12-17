@@ -47,3 +47,6 @@ docs/intent/
 AGENTS.md
 CLAUDE.md
 GEMINI.md
+
+# Security review (VAPT) reports: kept out of the public repository
+docs/security-review-*.md
