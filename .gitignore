@@ -26,3 +26,24 @@ dist-ssr
 # Scratch & temporary testing scripts
 scratch/
 scratch
+
+# Environment files: real values stay on each machine; only the template is shared
+.env
+.env.*
+!.env.example
+
+# AI agent and design-tool files (local working state, not part of the app)
+.impeccable/
+PRODUCT.md
+docs/intent/
+.claude/
+.codex/
+.agents/
+.agent/
+.gemini/
+.antigravity/
+.ai-delegation/
+.cursor/
+AGENTS.md
+CLAUDE.md
+GEMINI.md
