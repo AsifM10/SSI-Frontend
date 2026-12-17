@@ -4,17 +4,17 @@
 }
 
 .template-card-item {
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--border-color);
   border-radius: 8px;
   padding: 14px;
   margin-bottom: 12px;
-  background: #ffffff;
+  background: var(--surface);
   transition: all 0.2s;
 }
 
 .template-card-item:hover {
-  border-color: #3b82f6;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05);
+  border-color: var(--primary-color);
+  box-shadow: none;
 }
 
 .template-card-header {
@@ -27,12 +27,12 @@
 .template-card-title {
   font-weight: 700;
   font-size: 15px;
-  color: #1e293b;
+  color: var(--text-primary);
 }
 
 .template-card-desc {
   font-size: 13px;
-  color: #64748b;
+  color: var(--text-muted);
   margin-bottom: 10px;
 }
 
@@ -41,4 +41,23 @@
   flex-wrap: wrap;
   gap: 6px;
   margin-bottom: 12px;
+}
+
+.template-card-source {
+  width: 100%;
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin-bottom: 4px;
+}
+
+.template-form-label {
+  font-weight: 500;
+  color: var(--text-primary);
+  margin-bottom: 2px;
+}
+
+.template-form-hint {
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin: 0 0 8px;
 }

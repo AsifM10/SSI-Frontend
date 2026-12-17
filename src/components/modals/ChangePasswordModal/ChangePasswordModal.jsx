@@ -132,9 +132,9 @@ const ChangePasswordModal = ({ open, onClose }) => {
             <LockOutlined className="change-pwd-icon" />
           </div>
           <div>
-            <h3 className="change-pwd-title">Change Account Password</h3>
+            <h3 className="change-pwd-title">Change password</h3>
             <p className="change-pwd-subtitle">
-              Update your account password securely without affecting your wallet, DID, or schemas.
+              This only changes how you sign in.
             </p>
           </div>
         </div>
@@ -142,9 +142,9 @@ const ChangePasswordModal = ({ open, onClose }) => {
         {/* Notice Info */}
         {!isSuccess && (
           <div className="change-pwd-info-banner">
-            <SafetyCertificateOutlined style={{ color: "#2563EB", fontSize: 16, marginTop: 2 }} />
+            <SafetyCertificateOutlined style={{ color: "var(--primary-color)", fontSize: 16, marginTop: 2 }} />
             <span>
-              Your Aries tenant wallet and registered schemas will remain intact. This only updates your login credentials.
+              Your documents, templates and connections are not affected.
             </span>
           </div>
         )}
@@ -152,7 +152,7 @@ const ChangePasswordModal = ({ open, onClose }) => {
         {/* Error banner */}
         {errorMsg && (
           <div className="change-pwd-error-banner animate-in">
-            <CloseCircleOutlined style={{ color: "#DC2626", fontSize: 16, marginTop: 2 }} />
+            <CloseCircleOutlined style={{ color: "var(--danger-text)", fontSize: 16, marginTop: 2 }} />
             <span>{errorMsg}</span>
           </div>
         )}
@@ -161,7 +161,7 @@ const ChangePasswordModal = ({ open, onClose }) => {
         {isSuccess ? (
           <div className="change-pwd-success-card animate-in">
             <div className="success-icon-wrap">
-              <CheckCircleOutlined style={{ fontSize: 42, color: "#16A34A" }} />
+              <CheckCircleOutlined style={{ fontSize: 42, color: "var(--success-text)" }} />
             </div>
             <h4>Password Updated Successfully!</h4>
             <p>

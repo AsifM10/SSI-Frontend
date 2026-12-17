@@ -15,7 +15,11 @@ import {
   selectAuthError,
   clearError,
   setUser,
+  logout,
+  fetchCurrentUser,
 } from "../store/slices/authSlice";
+import { setSessionExpiredHandler } from "../services/api/client";
+import { websocketClient } from "../services/websocket";
 
 const AuthContext = createContext();
 
@@ -28,6 +32,26 @@ export const AuthProvider = ({ children }) => {
   const isLoading = useSelector(selectAuthLoading);
   const authError = useSelector(selectAuthError);
 
+  // The stored profile is only a hint: confirm it with the server once on load, so a session
+  // that has ended (or a role edited in storage) does not keep showing a signed-in portal.
+  const hasStoredUser = Boolean(user);
+  useEffect(() => {
+    if (hasStoredUser) dispatch(fetchCurrentUser());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // When the session ends, close the live socket so it does not keep the old account's role
+  // or keep retrying without a session
+  useEffect(() => {
+    if (!user) websocketClient.disconnect();
+  }, [user]);
+
+  // A 401 saying the session expired signs the browser out
+  useEffect(() => {
+    setSessionExpiredHandler(() => dispatch(logout()));
+    return () => setSessionExpiredHandler(null);
+  }, [dispatch]);
+
   // Cross-tab synchronization via storage event
   useEffect(() => {
     const handleStorageChange = (e) => {
@@ -38,9 +62,6 @@ export const AuthProvider = ({ children }) => {
         } catch {
           dispatch(setUser(null));
         }
-      }
-      if (e.key === "token" && !e.newValue) {
-        dispatch(logoutUser());
       }
     };
 

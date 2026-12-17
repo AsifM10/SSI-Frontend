@@ -3,6 +3,7 @@
  */
 
 import apiClient, { setManualAuthToken } from './client';
+import { clearSession } from '../../utils/sessionManager';
 import { ENDPOINTS } from './endpoints';
 
 export const authApi = {
@@ -119,26 +120,14 @@ export const authApi = {
 
   /**
    * Login with email and password
-   * Sets secure HttpOnly cookie in browser and returns user/token
+   * The backend sets the HttpOnly session cookie; the body holds the user
    */
   async login(payload) {
     const res = await apiClient.post(ENDPOINTS.AUTH.LOGIN, payload);
-    const token =
-      res.headers?.['x-auth-token'] ||
-      res.data?.data?.accessToken ||
-      res.data?.data?.token ||
-      res.data?.data?.apiKey ||
-      res.data?.accessToken ||
-      res.data?.token ||
-      res.data?.apiKey;
-    if (token) {
-      setManualAuthToken(token);
-    }
-    const refreshToken = res.data?.data?.refreshToken || res.data?.refreshToken;
-    if (refreshToken) {
-      localStorage.setItem('refreshToken', refreshToken);
-    }
-    return { ...res.data, token: token || res.data?.token };
+    // The session is the HttpOnly cookie the backend sets. Drop any onboarding token left
+    // from registration so it is not sent alongside the new session.
+    setManualAuthToken(null);
+    return res.data;
   },
 
   /**
@@ -158,9 +147,7 @@ export const authApi = {
       return res.data;
     } finally {
       setManualAuthToken(null);
-      localStorage.removeItem('token');
-      localStorage.removeItem('user');
-      localStorage.removeItem('active_portal');
+      clearSession();
     }
   },
 

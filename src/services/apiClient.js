@@ -6,7 +6,7 @@
  * 
  * Configured via .env:
  * VITE_USE_MOCK=false
- * VITE_API_BASE_URL=http://10.210.13.22:5000/api/v1
+ * VITE_API_BASE_URL=/api/v1
  */
 import {
   apiClient,
@@ -105,12 +105,6 @@ export const authService = {
       isAuthenticated: !!storedUser,
       user: storedUser ? JSON.parse(storedUser) : null,
     };
-  },
-
-  isSessionExpired: () => {
-    const loginTime = localStorage.getItem("loginTime");
-    if (!loginTime) return true;
-    return (Date.now() - Number(loginTime)) > 30 * 60 * 1000;
   },
 };
 
@@ -573,6 +567,18 @@ export const issuerService = {
         } else if (Array.isArray(candidate?.results)) {
           rawList = candidate.results;
         }
+
+        // The id list is bare strings; the backend's records for the same ids carry the
+        // schema id, which the attribute names below depend on. Use the record when present.
+        const records = res?.data?.results || res?.data?.data?.results || res?.results;
+        if (Array.isArray(records) && records.length > 0) {
+          const byId = new Map(
+            records
+              .filter((r) => r && typeof r === "object")
+              .map((r) => [r.cred_def_id || r.credential_definition_id || r.id, r])
+          );
+          rawList = rawList.map((d) => (typeof d === "string" && byId.has(d) ? byId.get(d) : d));
+        }
       } catch (err) {
         console.warn("getCreatedCredDefs error:", err?.message || err);
       }
@@ -610,6 +616,28 @@ export const issuerService = {
           authoredCredDefCache = [];
         }
       }
+
+      // A credential definition's own key list (value.primary.r) holds the attribute names
+      // in canonical form: lower case, spaces removed. An offer must use the schema's exact
+      // names (e.g. "fullName"), so names come from the schema, fetched once per schema id.
+      const schemaAttrCache = new Map();
+      const schemaAttributeNames = (sid) => {
+        if (!sid || !String(sid).includes(":2:")) return Promise.resolve([]);
+        if (!schemaAttrCache.has(sid)) {
+          schemaAttrCache.set(
+            sid,
+            issuerApi
+              .getSchema(sid)
+              .then((sRes) => {
+                const sData = sRes?.data?.schema || sRes?.schema || sRes?.data || {};
+                const names = sData?.attrNames || sData?.attr_names || sData?.attributes || [];
+                return Array.isArray(names) ? names.map(String).filter(Boolean) : [];
+              })
+              .catch(() => [])
+          );
+        }
+        return schemaAttrCache.get(sid);
+      };
 
       const normalized = await Promise.all(
         rawList.map(async (d, idx) => {
@@ -666,16 +694,21 @@ export const issuerService = {
             }
           }
 
-          // Fetch full cred def details from ACA-Py if attributes are missing
+          // Attributes missing: take them from the schema (exact names). The cred def's own
+          // key list is only a last resort, because its names are lower-cased.
+          if (attrs.length === 0) {
+            attrs = await schemaAttributeNames(schemaId);
+          }
           if (attrs.length === 0 && credDefId && credDefId.includes(":3:CL:")) {
             try {
               const cdRes = await issuerApi.getCredDef(credDefId).catch(() => null);
               const cdData = cdRes?.data?.credential_definition || cdRes?.credential_definition || cdRes?.data || cdRes;
-              if (cdData?.value?.primary?.r) {
-                attrs = Object.keys(cdData.value.primary.r).filter((k) => k !== "master_secret");
-              }
-              if (cdData?.schemaId && !schemaId) {
+              if (cdData?.schemaId && (!schemaId || !String(schemaId).includes(":2:"))) {
                 schemaId = String(cdData.schemaId);
+              }
+              attrs = await schemaAttributeNames(schemaId);
+              if (attrs.length === 0 && cdData?.value?.primary?.r) {
+                attrs = Object.keys(cdData.value.primary.r).filter((k) => k !== "master_secret");
               }
             } catch {
               // fallback gracefully
@@ -892,7 +925,9 @@ export const issuerService = {
 
         const isRevoked =
           cleanState === "deleted" ||
-          cleanState === "revoked" ||
+          // The backend reports "credential-revoked" and sets revoked_at
+          cleanState.endsWith("revoked") ||
+          Boolean(r.revoked_at || item?.revoked_at) ||
           r.revoked === true ||
           item?.revoked === true ||
           r.revocationStatus === "revoked" ||
@@ -1184,23 +1219,21 @@ export const issuerService = {
     const cleanConnId = String(holderDidOrConnId || "").trim();
     let cleanCredDefId = String(credentialDefId || "").trim();
 
-    // Preserve valid credDefId; only fallback if completely missing or malformed
+    // Never guess an id: a made-up credential definition id would offer the wrong
+    // credential (or one from another issuer). Without a real id, stop here.
     if (!cleanCredDefId || !cleanCredDefId.includes(":3:CL:")) {
-      const storedUser = localStorage.getItem("user");
-      let storedIssuerDid = "KkFmaEgH6pkHJGnyMtpBm2";
-      if (storedUser) {
-        try {
-          const u = JSON.parse(storedUser);
-          if (u.rawDid || u.did) {
-            storedIssuerDid = String(u.rawDid || u.did).replace(/^did:sov:/, "");
-          }
-        } catch {
-          // ignore
-        }
-      }
-      const seqNo = schemaDetails?.seqNo || "219";
-      const tag = schemaDetails?.tag || "default";
-      cleanCredDefId = `${storedIssuerDid}:3:CL:${seqNo}:${tag}`;
+      return {
+        success: false,
+        message: "Choose a document template before issuing.",
+        code: "CRED_DEF_REQUIRED",
+      };
+    }
+    if (!cleanConnId) {
+      return {
+        success: false,
+        message: "Choose who to issue the document to.",
+        code: "CONNECTION_REQUIRED",
+      };
     }
 
     // 3. Exact payload matching Swagger API spec
@@ -1225,6 +1258,8 @@ export const issuerService = {
       return {
         success: false,
         message: errMsg,
+        code: err?.code,
+        status: err?.status,
       };
     }
   },
@@ -1423,6 +1458,34 @@ export const deduplicateCredentials = (list) => {
 
 const storedCredExIds = new Set();
 
+/** Holder side of a proof exchange, in words a holder understands. */
+const holderProofStatus = (p) => {
+  const s = String(p?.state || "request_received").toLowerCase().replace(/-/g, "_");
+  if (s === "request_received") return "action_needed";
+  if (s === "presentation_sent") return "sent";
+  if (s === "done") return p?.verified === false || p?.verified === "false" ? "not_accepted" : "completed";
+  if (["abandoned", "declined", "rejected", "deleted"].includes(s)) return "declined";
+  return "pending";
+};
+
+/** Holder side of a credential exchange; takes the hyphenated state. */
+const holderOfferStatus = (s) => {
+  if (s === "offer-received" || s === "") return "action_needed";
+  if (s === "credential-received") return "store";
+  if (s === "request-sent" || s === "proposal-sent") return "waiting";
+  if (s === "done" || s === "credential-acked") return "completed";
+  if (["abandoned", "declined", "rejected", "deleted", "credential-revoked"].includes(s)) return "declined";
+  return "waiting";
+};
+
+const HOLDER_OFFER_LABELS = {
+  action_needed: "Offer received",
+  store: "Ready to save",
+  waiting: "Waiting for the organization",
+  completed: "Completed",
+  declined: "Declined or cancelled",
+};
+
 export const holderService = {
   getDID: async () => {
     try {
@@ -1515,8 +1578,18 @@ export const holderService = {
           issuanceDate: issueDate,
           issuedAt: issueDate,
           created_at: issueDate,
-          status: c.revoked ? "Revoked" : "Active",
-          revocationStatus: c.revoked ? "revoked" : "active",
+          // The wallet list carries no cancellation status. A document with a cancellation list
+          // (rev_reg_id) is "unchecked" until the holder page checks it; one without can't be cancelled.
+          revocable: Boolean(c.rev_reg_id || c.revoc_reg_id),
+          status: c.revoked === true ? "Revoked" : "Active",
+          revocationStatus:
+            c.revoked === true
+              ? "revoked"
+              : c.revoked === false
+                ? "active"
+                : c.rev_reg_id || c.revoc_reg_id
+                  ? "unchecked"
+                  : "not-revocable",
           attrs: attrsObj,
           attributes: attrsObj,
           claims: attrsObj,
@@ -1526,7 +1599,12 @@ export const holderService = {
       return { success: true, data: deduplicateCredentials(normalized) };
     } catch (err) {
       console.warn("getCredentials error:", err);
-      return { success: true, data: [] };
+      // A failed load is not an empty wallet: say so, so the page does not show "no documents"
+      return {
+        success: false,
+        data: [],
+        message: err?.response?.data?.message || "Your documents could not be loaded. Try again in a moment.",
+      };
     }
   },
 
@@ -1658,14 +1736,8 @@ export const holderService = {
 
         const dateCreated = o.created_at || o.createdAt || new Date().toISOString();
         const cleanState = String(o.state || "").toLowerCase().replace(/_/g, "-");
-        const displayStatus =
-          cleanState === "offer-received"
-            ? "Offer Received"
-            : cleanState === "credential-received"
-              ? "Credential Ready to Store"
-              : cleanState === "done" || cleanState === "credential-acked"
-                ? "Completed"
-                : o.state || "Offer Received";
+        const offerStatus = holderOfferStatus(cleanState);
+        const displayStatus = HOLDER_OFFER_LABELS[offerStatus];
 
         return {
           id,
@@ -1684,6 +1756,8 @@ export const holderService = {
           senderDid: issuerDid,
           comment,
           display_status: displayStatus,
+          status: offerStatus,
+          status_reason: o.error_msg || null,
           state: o.state || cleanState,
           attributes: attrsObj,
           raw_attributes: attrsObj,
@@ -1908,7 +1982,9 @@ export const holderService = {
           verifierDid,
           purpose: p.comment || presReq.name || "Proof verification requested",
           state: p.state || "request_received",
-          status: p.state === "presentation_sent" || p.state === "done" ? "presented" : "pending",
+          // Agent states come hyphenated (request-received) or underscored
+          status: holderProofStatus(p),
+          status_reason: p.error_msg || null,
           requestedAttributes: uniqueAttrs,
           requestedPredicates: reqPreds,
           referentMap,
@@ -1979,14 +2055,8 @@ export const holderService = {
     return res;
   },
 
-  declineProofRequest: async (presExId, reason) => {
-    try {
-      const res = await holderApi.declineProofRequest(presExId, reason);
-      return res;
-    } catch {
-      return { success: true };
-    }
-  },
+  // Errors reach the caller: a failed decline must not look declined.
+  declineProofRequest: async (presExId, reason) => holderApi.declineProofRequest(presExId, reason),
 
   createInvitation: async (alias) => {
     return await connectionsApi.createInvitation(alias);
@@ -2469,17 +2539,6 @@ export const verifierService = {
     }
   },
 
-  getConnections: async () => {
-    try {
-      const res = await connectionsApi.listConnections();
-      const list = extractList(res);
-      return { success: true, data: list };
-    } catch (err) {
-      console.warn("getConnections error:", err);
-      return { success: true, data: [] };
-    }
-  },
-
   getDID: async () => {
     try {
       const u = JSON.parse(localStorage.getItem("user") || "{}");
@@ -2694,10 +2753,21 @@ export const verifierService = {
         const isRejected = stateStr === "abandoned" || stateStr === "rejected" || stateStr === "failed";
         const isReceived = stateStr === "presentation_received";
         const isVerified = verified || stateStr === "verified";
-        const rejectionReason = v.error_msg || v.rejection_reason || (isRejected ? "Rejected by holder" : null);
+        // Finished but not verified: the proof failed its checks (for example a revoked credential)
+        const isFailedCheck = stateStr === "done" && !verified;
+        const rejectionReason =
+          v.error_msg ||
+          v.rejection_reason ||
+          (isFailedCheck
+            ? "The proof did not pass the checks (for example, a revoked credential)"
+            : isRejected
+              ? "Declined or cancelled by the holder"
+              : null);
 
         const computedState = isRejected
           ? "rejected"
+          : isFailedCheck
+          ? "not_verified"
           : isReceived
           ? "presentation_received"
           : isVerified
@@ -2819,26 +2889,17 @@ export const verifierService = {
     }
   },
 
+  // Verify and reject report the backend's answer. They used to fall back to a status read (or
+  // nothing) and return success, so a failed verification looked verified.
   verifyPresentation: async (presExId) => {
     try {
       const res = await verifierApi.verifyPresentation(presExId);
       return { success: true, ...(res || {}) };
     } catch (err) {
-      console.warn("verifierApi.verifyPresentation failed, trying fallbacks:", err);
-      try {
-        const res2 = await apiClient.post(`/present-proof-2.0/records/${presExId}/verify-presentation`);
-        return { success: true, ...(res2.data || {}) };
-      } catch {
-        try {
-          const res3 = await verifierApi.getVerificationStatus(presExId);
-          return { success: true, ...(res3 || {}) };
-        } catch {
-          return {
-            success: false,
-            message: err?.response?.data?.message || err?.message || "Failed to verify presentation",
-          };
-        }
-      }
+      return {
+        success: false,
+        message: err?.response?.data?.message || err?.message || "The shared details could not be verified",
+      };
     }
   },
 
@@ -2847,8 +2908,10 @@ export const verifierService = {
       const res = await verifierApi.rejectPresentation(presExId, reason);
       return { success: true, ...(res || {}) };
     } catch (err) {
-      console.warn("verifierApi.rejectPresentation error:", err);
-      return { success: true, message: "Presentation marked rejected" };
+      return {
+        success: false,
+        message: err?.response?.data?.message || err?.message || "The rejection could not be sent",
+      };
     }
   },
 
@@ -2919,12 +2982,8 @@ export const adminService = {
         if (r.username) regByUsername.set(String(r.username).toLowerCase(), r);
       });
 
-      let localCache = {};
-      try {
-        if (typeof window !== "undefined" && window.localStorage) {
-          localCache = JSON.parse(window.localStorage.getItem("ssi_registered_agents_cache") || "{}");
-        }
-      } catch {}
+      // Registrants' details come from the backend only; they are no longer cached in this browser.
+      const localCache = {};
 
       const normalized = rawUsers.map((u) => {
         const uid = u.userId || u.id || u._id;
@@ -3105,24 +3164,6 @@ export const adminService = {
     return res;
   },
 
-  saveUser: async (userData) => {
-    const cleanUsername = (userData.username || "").trim();
-    const cleanEmail = userData.email?.trim() || (cleanUsername.includes("@") ? cleanUsername : `${cleanUsername}@cdac.in`);
-    const payload = {
-      username: cleanUsername,
-      email: cleanEmail,
-      password: userData.password || "Password123!@#",
-      role: userData.role || "issuer",
-      verificationMethod: "email",
-      first_name: userData.first_name || userData.contact_name?.split(" ")[0] || "User",
-      last_name: userData.last_name || userData.contact_name?.split(" ").slice(1).join(" ") || "Admin",
-      organizationName: userData.organization || "CDAC Participant Enclave",
-      organizationType: "educational_institution",
-    };
-    const res = await authApi.register(payload);
-    return res;
-  },
-
   updateUserStatus: async (id, status, extraRecord) => {
     const regSt = String(extraRecord?.registrationStatus || "").toUpperCase();
     const isAlreadyApproved =
@@ -3273,18 +3314,8 @@ export const adminService = {
           return "";
         };
 
-        let cachedData = {};
-        try {
-          if (typeof window !== "undefined" && window.localStorage) {
-            const cache = JSON.parse(window.localStorage.getItem("ssi_registered_agents_cache") || "{}");
-            cachedData =
-              cache[cleanUsername.toLowerCase()] ||
-              (item.email && cache[item.email.toLowerCase()]) ||
-              (item.userId && cache[item.userId]) ||
-              (item.id && cache[item.id]) ||
-              {};
-          }
-        } catch {}
+        // Registrants' details come from the backend only; they are no longer cached in this browser.
+        const cachedData = {};
 
         const resolvedPhone =
           extractPhone(item) ||
@@ -3426,140 +3457,65 @@ export const adminService = {
       const rawUsers = Array.isArray(uRes?.data) ? uRes.data : uRes?.data?.users || [];
       const tenantsFromUsers = rawUsers
         .filter((u) => u.organizationName || u.organization || u.role === "issuer" || u.role === "verifier")
-        .map((u, idx) => ({
-          tenant_id: u.id || `ten-${idx + 1}`,
-          tenant_name: u.organizationName || u.organization || `${u.username} Organization`,
+        // Only what the user record holds. Endorser, wallet and key values used to be made up here.
+        .map((u) => ({
+          tenant_id: u.id,
+          tenant_name: u.organizationName || u.organization || u.username,
+          role: u.role,
           is_active: u.status === "active" || u.isActive !== false,
-          canBecomeIssuer: u.role === "issuer" || u.role === "admin",
-          enable_ledger_switch: false,
-          connect_to_endorser: ["CDAC-SSI Ledger"],
-          created_public_did: u.did ? [u.did] : [],
-          api_key_masked: u.apiKey ? `${u.apiKey.slice(0, 7)}...${u.apiKey.slice(-4)}` : "sk_live_****...configured",
-          created_at: u.createdAt || new Date().toISOString(),
-          wallet_id: u.wallet_id || `wal-${(u.id || idx).toString().slice(-4)}`,
+          did: u.did || null,
+          created_at: u.createdAt || null,
         }));
       return { success: true, data: tenantsFromUsers };
     } catch (err) {
-      console.warn("Failed to derive live tenants:", err);
-      return { success: true, data: [] };
+      return { success: false, data: [], message: err?.message || "Organizations could not be loaded" };
     }
   },
 
-  updateTenantConfig: async (tenantId, updates) => {
-    return { success: true, data: { tenantId, ...updates } };
+  // There is no backend for changing or deleting an organization's agent settings. These used to
+  // return success without calling anything; now they say so.
+  updateTenantConfig: async () => {
+    throw new Error("Changing organization settings is not available yet.");
   },
 
-  deleteTenant: async (tenantId) => {
-    return { success: true };
+  deleteTenant: async () => {
+    throw new Error("Removing an organization is not available here. Suspend the user on the Users tab instead.");
   },
 
+  // Agent version, configuration and plugins as the backend reports them. Nothing is made up:
+  // a value the backend could not give stays empty.
   getServerConfig: async () => {
-    try {
-      const [statusRes, configRes, pluginsRes] = await Promise.allSettled([
-        apiClient.get(ENDPOINTS.SERVER.STATUS),
-        apiClient.get(ENDPOINTS.SERVER.CONFIG),
-        apiClient.get(ENDPOINTS.SERVER.PLUGINS),
-      ]);
-      const statusData = statusRes.status === "fulfilled" ? statusRes.value?.data?.data : null;
-      const configData = configRes.status === "fulfilled" ? configRes.value?.data?.data : null;
-      const pluginsData = pluginsRes.status === "fulfilled" ? pluginsRes.value?.data?.data : null;
+    const [statusRes, configRes, pluginsRes] = await Promise.allSettled([
+      apiClient.get(ENDPOINTS.SERVER.STATUS),
+      apiClient.get(ENDPOINTS.SERVER.CONFIG),
+      apiClient.get(ENDPOINTS.SERVER.PLUGINS),
+    ]);
+    const statusData = statusRes.status === "fulfilled" ? statusRes.value?.data?.data : null;
+    const configData = configRes.status === "fulfilled" ? configRes.value?.data?.data : null;
+    const pluginsData = pluginsRes.status === "fulfilled" ? pluginsRes.value?.data?.data : null;
+    const plugins = Array.isArray(pluginsData)
+      ? pluginsData
+      : Array.isArray(pluginsData?.result)
+        ? pluginsData.result
+        : [];
 
-      return {
-        success: true,
-        data: {
-          acapy_version: statusData?.version || "1.3.1",
-          agent_label: statusData?.label || "SSI Issuer Agent",
-          conductor: statusData?.conductor || {},
-          traction_version: "2.0.0",
-          swagger_url: "http://10.210.13.22:5000/api/doc",
-          config: {
-            "ledger.ledger_config_list": [
-              {
-                id: "cdac:ssi-ledger",
-                endorser_alias: "CDAC-SSI Ledger",
-                endorser_url: "http://10.210.13.22:9000/",
-                endorser_did: "CDAC-SSI Genesis Node",
-              },
-            ],
-            ...(configData || {}),
-          },
-          plugins: Array.isArray(pluginsData)
-            ? pluginsData
-            : [
-              "aries_cloudagent.protocols.issue_credential.v2_0",
-              "aries_cloudagent.protocols.present_proof.v2_0",
-              "aries_cloudagent.revocation",
-              "aries_cloudagent.connections",
-              "aries_cloudagent.out_of_band",
-            ],
-        },
-      };
-    } catch {
-      return {
-        success: true,
-        data: {
-          acapy_version: "1.3.1",
-          agent_label: "SSI Issuer Agent",
-          traction_version: "2.0.0",
-          swagger_url: "http://10.210.13.22:5000/api/doc",
-          config: {
-            "ledger.ledger_config_list": [
-              {
-                id: "cdac:ssi-ledger",
-                endorser_alias: "CDAC-SSI Ledger",
-                endorser_url: "http://10.210.13.22:9000/",
-                endorser_did: "CDAC-SSI Genesis Node",
-              },
-            ],
-          },
-          plugins: [
-            "aries_cloudagent.protocols.issue_credential.v2_0",
-            "aries_cloudagent.protocols.present_proof.v2_0",
-            "aries_cloudagent.revocation",
-          ],
-        },
-      };
-    }
+    return {
+      success: true,
+      data: {
+        acapy_version: statusData?.version || null,
+        agent_label: statusData?.label || null,
+        conductor: statusData?.conductor || {},
+        config: configData?.config || {},
+        plugins,
+      },
+    };
   },
 
-  getSystemHealth: async () => {
-    try {
-      const [liveRes, readyRes, statusRes] = await Promise.allSettled([
-        apiClient.get(ENDPOINTS.SERVER.STATUS_LIVE),
-        apiClient.get(ENDPOINTS.SERVER.STATUS_READY),
-        apiClient.get(ENDPOINTS.SERVER.STATUS),
-      ]);
-      const isLive = liveRes.status === "fulfilled" && liveRes.value?.data?.data?.alive !== false;
-      const isReady = readyRes.status === "fulfilled" && readyRes.value?.data?.data?.ready !== false;
-      return {
-        success: true,
-        data: {
-          backendHealth: isLive && isReady ? "healthy" : isLive ? "degraded" : "down",
-          ledgerConnectivity: "connected",
-          ledgerName: "CDAC-SSI Ledger",
-          ledgerUrl: "http://10.210.13.22:9000/",
-          agentStatus: {
-            issuer: isLive ? "running" : "stopped",
-            holder: isLive ? "running" : "stopped",
-            verifier: isLive ? "running" : "stopped",
-            innkeeper: isLive ? "running" : "stopped",
-          },
-          serverData: statusRes.status === "fulfilled" ? statusRes.value?.data?.data : null,
-          lastSync: new Date().toISOString(),
-        },
-      };
-    } catch {
-      return {
-        success: true,
-        data: {
-          backendHealth: "degraded",
-          ledgerConnectivity: "connected",
-          ledgerName: "CDAC-SSI Ledger",
-          ledgerUrl: "http://10.210.13.22:9000/",
-          lastSync: new Date().toISOString(),
-        },
-      };
-    }
+  // Real status of every service from GET /server/health (admins only). `fresh` checks again now
+  // instead of using the backend's result from the last 15 seconds.
+  getSystemHealth: async ({ fresh = false } = {}) => {
+    const res = await apiClient.get(ENDPOINTS.SERVER.HEALTH, { params: fresh ? { fresh: true } : undefined });
+    return { success: true, data: res?.data?.data || null };
   },
 
   getAuditLogs: async () => {

@@ -15,7 +15,7 @@ import {
   Descriptions,
   Popconfirm,
   Tooltip,
-  Steps,
+
   Collapse,
   Alert,
   Empty,
@@ -24,6 +24,7 @@ import {
 import {
   SafetyCertificateOutlined,
   CheckCircleOutlined,
+  MinusCircleOutlined,
   ClockCircleOutlined,
   CloseCircleOutlined,
   PlusOutlined,
@@ -46,7 +47,15 @@ import {
   LoadingOutlined,
   BankOutlined,
 } from "@ant-design/icons";
+import StatusTag from "../../components/status/StatusTag";
+import VerificationProgress from "../../components/verification/VerificationProgress";
+import ResultMark from "../../components/verification/ResultMark";
+import BarChart from "../../components/charts/BarChart";
+import countByDay from "../../components/charts/countByDay";
+import AnimatedNumber from "../../components/motion/AnimatedNumber";
 import DashboardLayout from "../../layouts/DashboardLayout/DashboardLayout";
+import { describeApiError } from "../../utils/apiErrors";
+import ClaimsByCredential, { hasSeveralCredentials } from "../../components/ClaimsByCredential/ClaimsByCredential";
 import StatCard from "../../components/cards/StatCard/StatCard";
 import ConnectionModal from "../../components/modals/ConnectionModal/ConnectionModal";
 import ProofTemplatesModal from "../../components/modals/ProofTemplatesModal/ProofTemplatesModal";
@@ -59,7 +68,12 @@ import {
   formatClaimLabel,
   extractLedgerIdentifiers,
 } from "../../services/apiClient";
+import { websocketClient } from "../../services/websocket";
 import "./VerifierDashboard.css";
+import { pageTitle, PORTAL_NAMES } from "../../copy/terms";
+
+// Declined, cancelled, failed, or finished without passing the checks
+const isUnsuccessful = (state) => ["abandoned", "rejected", "failed", "not_verified"].includes(state);
 
 const { Option } = Select;
 
@@ -68,7 +82,7 @@ const { Option } = Select;
  * connections list (by connection_id), or record metadata.
  */
 export const getHolderDisplayName = (record, connections = []) => {
-  if (!record) return "Connected Holder";
+  if (!record) return "Connected person";
 
   // 1. Check all extracted disclosed claims for actual personal name
   const allDisclosed = extractAllDisclosedClaims(record);
@@ -154,13 +168,33 @@ export const getHolderDisplayName = (record, connections = []) => {
     return `Holder (${connId.slice(0, 8)}...)`;
   }
 
-  return "Connected Holder";
+  return "Connected person";
 };
 
 /**
  * Helper to extract all disclosed attributes from various ACA-Py / SSI backend formats:
  * Uses deep recursive extraction to handle any nesting level, AnonCreds/Indy formats, and JSON strings.
  */
+/**
+ * After the verifier verifies or rejects, the backend removes the shared values; drop the copy
+ * on screen too, keeping which details were shared.
+ */
+const dropSharedValues = (record) => {
+  if (!record) return record;
+  const names = record.shared_detail_names?.length
+    ? record.shared_detail_names
+    : Object.keys(record.revealedClaims || record.revealed_attributes || {});
+  return {
+    ...record,
+    revealedClaims: {},
+    revealed_attributes: {},
+    revealed_claims: {},
+    claims_by_credential: undefined,
+    values_kept: false,
+    shared_detail_names: names,
+  };
+};
+
 export const getDisclosedAttributes = (record) => {
   if (!record) return [];
   return extractAllDisclosedClaims(record);
@@ -419,7 +453,7 @@ const buildCatalogIssuerGroups = (catalogSchemas = [], directoryIssuers = []) =>
       groupsMap.set(key, {
         key,
         issuerId: schema.issuerId || "",
-        issuerName: schema.issuerName || "Network Ledger Issuer",
+        issuerName: schema.issuerName || "Issuing organization",
         issuerDid: schema.issuerDid || schema.cleanIssuerDid || "",
         issuerDomain: schema.issuerDomain || "",
         isNamedIssuer: Boolean(schema.isNamedIssuer),
@@ -530,6 +564,22 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
   const [inFlightConflict, setInFlightConflict] = useState(null);
   const [submittingRequest, setSubmittingRequest] = useState(false);
 
+  // Requests still open reload by themselves: live events first, a slow poll as a fallback
+  const hasOpenRequests = presentations.some((p) => ["request_sent", "presentation_received"].includes(p.state));
+  const loadDataRef = useRef(null);
+  useEffect(
+    () =>
+      websocketClient.on("refresh", ({ kinds = [] } = {}) => {
+        if (kinds.includes("proof") || kinds.includes("connection")) loadDataRef.current?.();
+      }),
+    []
+  );
+  useEffect(() => {
+    if (!hasOpenRequests) return undefined;
+    const timer = setInterval(() => loadDataRef.current?.(), 15000);
+    return () => clearInterval(timer);
+  }, [hasOpenRequests]);
+
   const loadData = async (showLoadingSpinner = false) => {
     if (showLoadingSpinner) setLoading(true);
     try {
@@ -549,11 +599,14 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
         setCurrentVerifierDID(didRes.did);
       }
     } catch {
-      message.error("Failed to load verifier data");
+      message.error("Your organization's data could not be loaded. Try again in a moment.");
     } finally {
       setLoading(false);
     }
   };
+  useEffect(() => {
+    loadDataRef.current = loadData;
+  });
 
   const loadCredentialCatalog = useCallback(async (force = false) => {
     if (catalogLoadingRef.current || (catalogLoadedRef.current && !force)) return;
@@ -627,7 +680,7 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
           siblingMeta?.issuerName ||
           (item.cleanIssuerDid
             ? `Issuer (${item.cleanIssuerDid.slice(0, 8)}...${item.cleanIssuerDid.slice(-4)})`
-            : "Network Ledger Issuer");
+            : "Issuing organization");
         const issuerDomain = item.issuerDomain || siblingMeta?.issuerDomain || "";
         const issuerId = item.issuerId || siblingMeta?.issuerId || "";
         const issuerKey =
@@ -656,7 +709,7 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
       setCatalogSchemas(unique);
       catalogLoadedRef.current = true;
     } catch (err) {
-      setCatalogError(err?.message || "Failed to load credential catalog");
+      setCatalogError(err?.message || "The list of documents could not be loaded");
       setCatalogSchemas([]);
     } finally {
       catalogLoadingRef.current = false;
@@ -678,7 +731,7 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
         if (connRes?.success) setConnections(connRes.data || []);
         if (didRes?.did) setCurrentVerifierDID(didRes.did);
       } catch {
-        if (isMounted) message.error("Failed to load verifier data");
+        if (isMounted) message.error("Your organization's data could not be loaded. Try again in a moment.");
       } finally {
         if (isMounted) setLoading(false);
       }
@@ -730,7 +783,7 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
     const value = customAttribute.trim();
     if (!value) return;
     if (hasRequestedAttribute(value)) {
-      message.info("Attribute already added");
+      message.info("That detail is already added");
       return;
     }
     addRequestedAttribute(value, "custom");
@@ -804,7 +857,7 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
   };
 
   const handleOpenCreateRequest = (connectionId = null) => {
-    const firstConn = connections[0];
+    const firstConn = connections.find((c) => !c.is_endorser);
     const targetConnId =
       connectionId || firstConn?.connection_id || firstConn?.id || undefined;
     requestForm.setFieldsValue({
@@ -850,8 +903,8 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
       if (res?.success) {
         message.success(
           force
-            ? "Proof request force-dispatched to holder wallet!"
-            : "Proof request dispatched to holder wallet!"
+            ? "Verification request sent. The earlier request was replaced."
+            : "Verification request sent"
         );
         setIsRequestModalOpen(false);
         requestForm.resetFields();
@@ -874,10 +927,10 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
           note: res?.note,
         });
         message.warning(
-          "A proof request is already pending for this connection. Confirm override to send anyway."
+          "This person already has a request waiting. Choose Send anyway to replace it."
         );
       } else {
-        message.error(res?.message || "Failed to dispatch proof request");
+        message.error(res?.message || "The verification request could not be sent");
       }
     } catch (err) {
       const errData = err?.response?.data || err;
@@ -889,10 +942,10 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
           note: errData?.note || err?.note,
         });
         message.warning(
-          "A proof request is already pending for this connection. Confirm override to send anyway."
+          "This person already has a request waiting. Choose Send anyway to replace it."
         );
       } else {
-        message.error(errData?.message || err?.message || "Failed to dispatch proof request");
+        message.error(describeApiError(err, "The verification request could not be sent"));
       }
     } finally {
       setSubmittingRequest(false);
@@ -902,7 +955,7 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
   const handleCreateProofRequest = async (values) => {
     const hasPredicate = predicateEnabled && Boolean(predicateAttr.trim());
     if (requestedAttributes.length === 0 && !hasPredicate) {
-      message.warning("Please add at least one attribute to reveal");
+      message.warning("Add at least one detail to ask for");
       return;
     }
 
@@ -925,6 +978,18 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
       hasRestrictions && restrictionIssuerDid.trim()
         ? [{ issuer_did: restrictionIssuerDid.trim() }]
         : [];
+
+    // The backend refuses a request with nothing to trust (the person could type any value).
+    // Say so here in plain words instead of showing the API's message.
+    const hasTrustAnchor =
+      Boolean(catalogSchema?.schemaId || catalogSchema?.credentialDefinitions?.[0]?.credDefId) ||
+      restrictions.length > 0;
+    if (!hasTrustAnchor) {
+      message.warning(
+        "Choose a document type from the Document list, or turn on 'Only accept documents from one organization', so the details must come from a document you trust."
+      );
+      return;
+    }
 
     const payload = {
       name: values.requestName || "Custom Proof Request",
@@ -950,14 +1015,14 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
     try {
       const res = await verifierService.verifyPresentation(exchangeId);
       if (res?.success) {
-        message.success("Cryptographic presentation verified and approved!");
+        message.success("Verified. The shared details are genuine.");
         await loadData();
         if (
           selectedRecordForDetails?.presentation_exchange_id === exchangeId ||
           selectedRecordForDetails?.id === exchangeId
         ) {
           const updated = {
-            ...selectedRecordForDetails,
+            ...dropSharedValues(selectedRecordForDetails),
             state: "verified",
             status: "verified",
             verified: "true",
@@ -966,27 +1031,27 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
           setSelectedRecordForDetails(updated);
         }
       } else {
-        message.error(res?.message || "Failed to verify presentation");
+        message.error(res?.message || "The shared details could not be verified");
       }
-    } catch {
-      message.error("Failed to verify presentation");
+    } catch (err) {
+      message.error(describeApiError(err, "The shared details could not be verified"));
     }
   };
 
   const handleRejectPresentation = async (exchangeId) => {
-    const reason = prompt("Enter reason for rejection:", "Claims did not satisfy verifier policy requirements");
+    const reason = prompt("Why are you rejecting this? The person will see your reason.", "The details did not meet our requirements");
     if (reason === null) return;
     try {
       const res = await verifierService.rejectPresentation(exchangeId, reason);
       if (res?.success) {
-        message.info("Presentation rejected.");
+        message.info("Rejected. The person has been told.");
         await loadData();
         if (
           selectedRecordForDetails?.presentation_exchange_id === exchangeId ||
           selectedRecordForDetails?.id === exchangeId
         ) {
           const updated = {
-            ...selectedRecordForDetails,
+            ...dropSharedValues(selectedRecordForDetails),
             state: "abandoned",
             status: "rejected",
             verified: "false",
@@ -995,9 +1060,11 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
           };
           setSelectedRecordForDetails(updated);
         }
+      } else {
+        message.error(res?.message || "It could not be rejected");
       }
-    } catch {
-      message.error("Failed to reject presentation");
+    } catch (err) {
+      message.error(describeApiError(err, "It could not be rejected"));
     }
   };
 
@@ -1081,6 +1148,32 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
       } catch (err) {
         console.warn("Could not fetch verification details:", err);
       }
+
+      // The shared values are read live from the verifier agent, and only while they are kept:
+      // after the verifier decides, the backend removes them and says so (values_kept: false).
+      try {
+        const claimsRes = await verifierApi.getVerificationClaims(exId);
+        const claims = claimsRes?.data || {};
+        const revealed = claims.revealed_claims || {};
+        const kept = claims.values_kept !== false;
+        setSelectedRecordForDetails((prev) => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            values_kept: kept,
+            shared_detail_names: Object.keys(revealed),
+            ...(kept && Object.values(revealed).some((v) => v !== null && v !== undefined)
+              ? {
+                  revealedClaims: { ...(prev.revealedClaims || {}), ...revealed },
+                  revealed_attributes: { ...(prev.revealed_attributes || {}), ...revealed },
+                  claims_by_credential: claims.claims_by_credential || prev.claims_by_credential,
+                }
+              : {}),
+          };
+        });
+      } catch (err) {
+        console.warn("Could not fetch the shared values:", err);
+      }
     }
   };
 
@@ -1092,8 +1185,8 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
         setSelectedRecordForDetails(null);
       }
       loadData();
-    } catch {
-      message.error("Failed to delete record");
+    } catch (err) {
+      message.error(describeApiError(err, "The record could not be deleted"));
     }
   };
 
@@ -1114,67 +1207,35 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
     (p) => p.state === "verified" || p.verified === "true" || p.verified === true
   );
 
-  const failedOrRejectedPresentations = presentations.filter(
-    (p) => p.state === "abandoned" || p.state === "rejected" || p.state === "failed"
-  );
+  const failedOrRejectedPresentations = presentations.filter((p) => isUnsuccessful(p.state));
 
   const handleCopyDID = () => {
     navigator.clipboard.writeText(currentVerifierDID);
-    message.success("Verifier DID copied to clipboard!");
+    message.success("Digital identity address copied");
   };
 
   // Helper for human-readable statuses
   const renderStatusBadge = (record) => {
     const state = record.state;
     const isVerified = state === "verified" || record.verified === "true" || record.verified === true;
-    const isRejected = state === "abandoned" || state === "rejected";
-    const isReceived = state === "presentation_received";
-    const isPendingHolder = state === "request_sent";
-
-    if (isVerified) {
-      return (
-        <Tag color="success" icon={<CheckCircleOutlined />} style={{ whiteSpace: "nowrap" }}>
-          Verified
-        </Tag>
-      );
-    }
-    if (isReceived) {
-      return (
-        <Tag color="blue" icon={<EyeOutlined />} style={{ whiteSpace: "nowrap" }}>
-          Presentation Received
-        </Tag>
-      );
-    }
-    if (isPendingHolder) {
-      return (
-        <Tag color="gold" icon={<ClockCircleOutlined />} style={{ whiteSpace: "nowrap" }}>
-          Awaiting Presentation
-        </Tag>
-      );
-    }
-    if (isRejected) {
-      return (
-        <Tag color="error" icon={<CloseCircleOutlined />} style={{ whiteSpace: "nowrap" }}>
-          Rejected
-        </Tag>
-      );
-    }
-    return (
-      <Tag color="default" style={{ whiteSpace: "nowrap" }}>
-        {state || "Pending"}
-      </Tag>
-    );
+    const isRejected = state === "abandoned" || state === "rejected" || state === "failed";
+    if (state === "not_verified") return <StatusTag tone="bad" label="Not verified" title={record.rejection_reason} />;
+    if (isVerified) return <StatusTag tone="ok" label="Verified" />;
+    if (state === "presentation_received") return <StatusTag tone="info" label="Details received" />;
+    if (state === "request_sent") return <StatusTag tone="warn" label="Waiting for the person" />;
+    if (isRejected) return <StatusTag tone="bad" label="Declined or cancelled" title={record.rejection_reason} />;
+    return <StatusTag tone="neutral" label={state || "Pending"} />;
   };
 
   // Top header DID badge
   const didBadgeAction = (
     <div
       onClick={handleCopyDID}
-      title="Click to copy Verifier DID"
+      title="Your organization's digital identity address. Click to copy it."
       className="verifier-topbar-did-badge"
     >
-      <SafetyCertificateOutlined style={{ color: "#2563EB" }} />
-      <span>DID: {currentVerifierDID.slice(0, 15)}...</span>
+      <SafetyCertificateOutlined style={{ color: "var(--primary-color)" }} />
+      <span>ID address: {currentVerifierDID.slice(0, 15)}...</span>
       <CopyOutlined style={{ fontSize: 11, color: "var(--text-muted)" }} />
     </div>
   );
@@ -1194,13 +1255,13 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
     if (statusFilter === "awaiting_presentation") return p.state === "request_sent";
     if (statusFilter === "presentation_received") return p.state === "presentation_received";
     if (statusFilter === "verified") return p.state === "verified" || p.verified === "true" || p.verified === true;
-    if (statusFilter === "rejected") return p.state === "abandoned" || p.state === "rejected" || p.state === "failed";
+    if (statusFilter === "rejected") return isUnsuccessful(p.state);
     return true;
   });
 
   // Filtered History
   const filteredHistory = presentations
-    .filter((p) => p.state === "verified" || p.verified === "true" || p.state === "abandoned" || p.state === "rejected" || p.state === "failed")
+    .filter((p) => p.state === "verified" || p.verified === "true" || isUnsuccessful(p.state))
     .filter((p) => {
       const idStr = p.presentation_exchange_id || p.id || "";
       const holderStr = getHolderDisplayName(p, connections);
@@ -1213,7 +1274,7 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
       if (!matchesSearch) return false;
 
       if (historyFilter === "verified") return p.state === "verified" || p.verified === "true";
-      if (historyFilter === "rejected") return p.state === "abandoned" || p.state === "rejected" || p.state === "failed";
+      if (historyFilter === "rejected") return isUnsuccessful(p.state);
       return true;
     });
 
@@ -1230,7 +1291,7 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
   // Proof Requests Columns
   const proofRequestColumns = [
     {
-      title: "Holder Name",
+      title: "Person",
       key: "holder_name",
       width: 220,
       render: (_, record) => {
@@ -1248,7 +1309,7 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
                   style={{ cursor: "pointer", fontSize: 11, color: "var(--text-muted)" }}
                   onClick={() => {
                     navigator.clipboard.writeText(displayId);
-                    message.success("Request ID copied to clipboard");
+                    message.success("Reference copied");
                   }}
                 >
                   ID: {displayId ? `${displayId.slice(0, 14)}...` : "—"}
@@ -1260,7 +1321,7 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
       },
     },
     {
-      title: "Holder Connection",
+      title: "Connection",
       key: "holder",
       width: 200,
       render: (_, record) => {
@@ -1287,7 +1348,7 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
       },
     },
     {
-      title: "Request Title & Purpose",
+      title: "Request",
       dataIndex: "name",
       key: "name",
       width: 230,
@@ -1305,7 +1366,7 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
       ),
     },
     {
-      title: "Requested Claims & Predicates",
+      title: "Details asked for",
       key: "claims",
       width: 250,
       render: (_, record) => {
@@ -1336,17 +1397,17 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
         return (
           <div style={{ display: "flex", gap: "5px", flexWrap: "wrap", alignItems: "center" }}>
             {cleanAttrTags.map((tagText, i) => (
-              <Tag key={i} color="geekblue" style={{ fontSize: 11 }}>
+              <Tag key={i} style={{ fontSize: 11 }}>
                 {tagText}
               </Tag>
             ))}
             {predList.map((pr, i) => (
-              <Tag key={`pr-${i}`} color="purple" style={{ fontSize: 11 }}>
+              <Tag key={`pr-${i}`} style={{ fontSize: 11 }}>
                 {pr.label || `${formatClaimLabel(pr.name || pr.attribute)} ${pr.p_type || pr.operator} ${pr.p_value ?? pr.value}`}
               </Tag>
             ))}
             {cleanAttrTags.length === 0 && predList.length === 0 && (
-              <span style={{ fontSize: 12, color: "var(--text-muted)" }}>Standard Claims</span>
+              <span style={{ fontSize: 12, color: "var(--text-muted)" }}>Details</span>
             )}
           </div>
         );
@@ -1389,16 +1450,16 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
                   size="small"
                   type="primary"
                   icon={<AuditOutlined />}
-                  style={{ background: "#2563EB", borderColor: "#2563EB" }}
+                  style={{ background: "var(--primary-color)", borderColor: "var(--primary-color)" }}
                   onClick={() => handleOpenDetails(record)}
                 >
-                  Review Proof
+                  Review
                 </Button>
                 <Button
                   size="small"
                   type="primary"
                   icon={<CheckOutlined />}
-                  style={{ background: "#10B981", borderColor: "#10B981" }}
+                  style={{ background: "var(--success-color)", borderColor: "var(--success-color)" }}
                   onClick={() => handleApproveVerify(exId)}
                 >
                   Verify
@@ -1419,18 +1480,18 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
                 icon={<EyeOutlined />}
                 onClick={() => handleOpenDetails(record)}
               >
-                View Details
+                View
               </Button>
             )}
 
             <Popconfirm
-              title="Archive this verification record?"
-              description="This will remove the record from your active list."
+              title="Remove this record from your list?"
+              description="It is only hidden from this list."
               onConfirm={() => handleDeletePresentation(exId)}
               okText="Yes"
               cancelText="No"
             >
-              <Button size="small" type="text" danger icon={<DeleteOutlined />} title="Archive record" />
+              <Button size="small" type="text" danger icon={<DeleteOutlined />} title="Remove from list" />
             </Popconfirm>
           </Space>
         );
@@ -1441,7 +1502,7 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
   // Holder Connections Columns
   const connectionColumns = [
     {
-      title: "Holder Name & Role",
+      title: "Person",
       dataIndex: "their_label",
       key: "their_label",
       width: 240,
@@ -1459,7 +1520,7 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
       ),
     },
     {
-      title: "Pairwise DID",
+      title: "ID address",
       dataIndex: "their_did",
       key: "their_did",
       width: 280,
@@ -1471,14 +1532,14 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
               {targetDid ? `${targetDid.slice(0, 22)}...` : "—"}
             </span>
             {targetDid && (
-              <Tooltip title="Copy DID">
+              <Tooltip title="Copy ID address">
                 <Button
                   size="small"
                   type="text"
                   icon={<CopyOutlined style={{ fontSize: 11 }} />}
                   onClick={() => {
                     navigator.clipboard.writeText(targetDid);
-                    message.success("Holder DID copied");
+                    message.success("ID address copied");
                   }}
                 />
               </Tooltip>
@@ -1488,7 +1549,7 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
       },
     },
     {
-      title: "Connection Status",
+      title: "Status",
       dataIndex: "state",
       key: "state",
       width: 150,
@@ -1499,7 +1560,7 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
       ),
     },
     {
-      title: "Connected Since",
+      title: "Connected on",
       dataIndex: "created_at",
       key: "created_at",
       width: 140,
@@ -1524,9 +1585,9 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
             icon={<SendOutlined />}
             disabled={!isActive}
             onClick={() => handleOpenCreateRequest(connId)}
-            style={{ background: isActive ? "#1B365D" : undefined, borderColor: isActive ? "#1B365D" : undefined }}
+            style={{ background: isActive ? "var(--primary-color)" : undefined, borderColor: isActive ? "var(--primary-color)" : undefined }}
           >
-            Request Proof
+            Request verification
           </Button>
         );
       },
@@ -1536,7 +1597,7 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
   // Verification History Columns
   const historyColumns = [
     {
-      title: "Holder Name",
+      title: "Person",
       key: "holder_name",
       width: 220,
       render: (_, record) => {
@@ -1554,7 +1615,7 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
                   style={{ cursor: "pointer", fontSize: 11, color: "var(--text-muted)" }}
                   onClick={() => {
                     navigator.clipboard.writeText(displayId);
-                    message.success("Exchange ID copied");
+                    message.success("Reference copied");
                   }}
                 >
                   ID: {displayId ? `${displayId.slice(0, 14)}...` : "—"}
@@ -1590,32 +1651,28 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
       width: 140,
       render: (_, record) => {
         const isVerified = record.state === "verified" || record.verified === "true";
-        return isVerified ? (
-          <Tag color="success" icon={<CheckCircleOutlined />}>VERIFIED</Tag>
-        ) : (
-          <Tag color="error" icon={<CloseCircleOutlined />}>REJECTED</Tag>
-        );
+        return isVerified ? <StatusTag tone="ok" label="Verified" /> : renderStatusBadge(record);
       },
     },
     {
-      title: "Cryptographic Checks",
+      title: "Checks",
       key: "checks",
       width: 240,
       render: (_, record) => {
         const isVerified = record.state === "verified" || record.verified === "true";
         return isVerified ? (
-          <span style={{ fontSize: 12, color: "#166534" }}>
-            <CheckCircleOutlined style={{ marginRight: 4 }} /> Signature Valid • Non-Revoked
+          <span style={{ fontSize: 12, color: "var(--success-text)" }}>
+            <CheckCircleOutlined style={{ marginRight: 4 }} /> Genuine and not cancelled
           </span>
         ) : (
-          <span style={{ fontSize: 12, color: "#991B1B" }}>
-            <CloseCircleOutlined style={{ marginRight: 4 }} /> {record.rejection_reason || "Declined by Holder"}
+          <span style={{ fontSize: 12, color: "var(--danger-text)" }}>
+            <CloseCircleOutlined style={{ marginRight: 4 }} /> {record.rejection_reason || "Declined by the person"}
           </span>
         );
       },
     },
     {
-      title: "Completion Date",
+      title: "Completed on",
       dataIndex: "completed_at",
       key: "completed_at",
       width: 150,
@@ -1635,26 +1692,28 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
       align: "right",
       render: (_, record) => (
         <Button size="small" icon={<EyeOutlined />} onClick={() => handleOpenDetails(record)}>
-          View Audit Details
+          View
         </Button>
       ),
     },
   ];
 
   const tabTitles = {
-    dashboard: "Verifier Portal • Overview",
-    "proof-requests": "Verifier Portal • Proof Requests",
-    history: "Verifier Portal • Verification History",
-    connections: "Verifier Portal • Holder Connections",
+    dashboard: pageTitle("verifier", "Overview"),
+    "proof-requests": pageTitle("verifier", "Verification requests"),
+    history: pageTitle("verifier", "Verification history"),
+    connections: pageTitle("verifier", "Connected people"),
   };
 
+  // The ledger endorser is never asked for documents.
   const activeHolderConnections = connections.filter((c) => {
+    if (c.is_endorser) return false;
     const state = String(c.state || c.rfc23_state || "").toLowerCase();
     return !state || ["active", "completed"].includes(state);
   });
   const holderConnections = activeHolderConnections.length
     ? activeHolderConnections
-    : connections;
+    : connections.filter((c) => !c.is_endorser);
   const selectedCatalogSchema =
     catalogSchemas.find((s) => s.schemaId === selectedCatalogSchemaId) || null;
 
@@ -1663,7 +1722,7 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
   const selectedIssuerSchemas = selectedIssuerGroup?.schemas || [];
 
   return (
-    <DashboardLayout title={tabTitles[activeTab] || "Verifier Portal"} role="verifier" actions={didBadgeAction}>
+    <DashboardLayout title={tabTitles[activeTab] || PORTAL_NAMES.verifier} role="verifier" actions={didBadgeAction}>
       <div className="verifier-dashboard animate-in">
         {/* ========================================================= */}
         {/* TAB 1: OVERVIEW DASHBOARD                                 */}
@@ -1673,46 +1732,46 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
             {/* 4 Summary Stat Cards */}
             <div className="kpi-stats-row">
               <StatCard
-                title="VERIFIED PROOFS"
+                title="VERIFIED"
                 value={verifiedCount}
-                label="Cryptographically Validated"
+                label="Confirmed genuine"
                 accent={{
-                  color: "#2563EB",
-                  bg: "#EFF6FF",
-                  grad: "linear-gradient(135deg, #1B365D, #2563EB)",
+                  color: "var(--primary-color)",
+                  bg: "var(--primary-light)",
+
                   icon: <SafetyCertificateOutlined />,
                 }}
               />
               <StatCard
-                title="ACTIVE REQUESTS"
+                title="OPEN REQUESTS"
                 value={requestsAwaitingHolder.length}
-                label="Awaiting Holder Response"
+                label="Waiting for the person"
                 accent={{
-                  color: "#2563EB",
-                  bg: "#EFF6FF",
-                  grad: "linear-gradient(135deg, #1B365D, #2563EB)",
+                  color: "var(--primary-color)",
+                  bg: "var(--primary-light)",
+
                   icon: <ClockCircleOutlined />,
                 }}
               />
               <StatCard
-                title="TOTAL PRESENTATIONS"
+                title="ALL REQUESTS"
                 value={presentations.length}
-                label="Submitted Proof Inquiries"
+                label="Sent so far"
                 accent={{
-                  color: "#2563EB",
-                  bg: "#EFF6FF",
-                  grad: "linear-gradient(135deg, #1B365D, #2563EB)",
+                  color: "var(--primary-color)",
+                  bg: "var(--primary-light)",
+
                   icon: <AuditOutlined />,
                 }}
               />
               <StatCard
-                title="CONNECTED HOLDERS"
+                title="CONNECTED PEOPLE"
                 value={connections.length}
-                label="Digital Wallet Connections"
+                label="Active connections"
                 accent={{
-                  color: "#2563EB",
-                  bg: "#EFF6FF",
-                  grad: "linear-gradient(135deg, #1B365D, #2563EB)",
+                  color: "var(--primary-color)",
+                  bg: "var(--primary-light)",
+
                   icon: <TeamOutlined />,
                 }}
               />
@@ -1721,25 +1780,25 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
             {/* Verifier Identity Bar & Quick Workflow Guide */}
             <div className="verifier-did-banner">
               <div className="verifier-did-banner-left">
-                <SafetyCertificateOutlined style={{ color: "#2563EB", fontSize: 20, flexShrink: 0 }} />
+                <SafetyCertificateOutlined style={{ color: "var(--primary-color)", fontSize: 20, flexShrink: 0 }} />
                 <div className="verifier-did-info">
                   <span className="verifier-did-label">
-                    Active Verifier Node (DID):
+                    Organization ID address:
                   </span>{" "}
                   <code className="verifier-did-code">{currentVerifierDID}</code>
                 </div>
               </div>
               <div className="verifier-did-banner-actions">
                 <Button size="small" icon={<CopyOutlined />} onClick={handleCopyDID}>
-                  Copy DID
+                  Copy
                 </Button>
                 <Button
                   size="small"
                   icon={<QuestionCircleOutlined />}
                   onClick={() => setIsWorkflowModalOpen(true)}
-                  style={{ color: "#2563EB", borderColor: "#DBEAFE", background: "#EFF6FF" }}
+                  style={{ color: "var(--primary-color)", borderColor: "var(--info-border)", background: "var(--primary-light)" }}
                 >
-                  How Verification Works
+                  How verification works
                 </Button>
               </div>
             </div>
@@ -1748,10 +1807,10 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
             <div className="verification-status-section animate-in-d1">
               <div className="verification-status-header">
                 <h3>
-                  <AuditOutlined style={{ color: "#2563EB" }} /> Verification Status & Pending Attention
+                  <AuditOutlined style={{ color: "var(--primary-color)" }} /> Verification Status & Pending Attention
                 </h3>
                 <span style={{ fontSize: 12.5, color: "var(--text-secondary)" }}>
-                  Current workload and verification pipeline state
+                  Where your requests stand
                 </span>
               </div>
 
@@ -1760,19 +1819,19 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
                 <div className={`status-mini-card ${presentationsAwaitingVerification.length > 0 ? "attention" : "muted"}`}>
                   <div className="status-mini-top">
                     <div>
-                      <div className="status-mini-title">Awaiting Verification</div>
-                      <div className="status-mini-count" style={{ color: presentationsAwaitingVerification.length > 0 ? "#2563EB" : undefined }}>
-                        {presentationsAwaitingVerification.length}
+                      <div className="status-mini-title">Ready to check</div>
+                      <div className="status-mini-count" style={{ color: presentationsAwaitingVerification.length > 0 ? "var(--primary-color)" : undefined }}>
+                        <AnimatedNumber value={presentationsAwaitingVerification.length} />
                       </div>
                     </div>
-                    <div className="status-mini-icon" style={{ background: "#EFF6FF", color: "#2563EB" }}>
+                    <div className="status-mini-icon" style={{ background: "var(--primary-light)", color: "var(--primary-color)" }}>
                       <EyeOutlined />
                     </div>
                   </div>
                   <div className="status-mini-desc">
                     {presentationsAwaitingVerification.length > 0
-                      ? "Presentations received from holders ready for cryptographic checks."
-                      : "No presentations pending verification."}
+                      ? "People have shared their details. Check them now."
+                      : "Nothing to check right now."}
                   </div>
                   {presentationsAwaitingVerification.length > 0 && (
                     <Button
@@ -1784,7 +1843,7 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
                       }}
                       className="status-mini-action"
                     >
-                      Review & Verify
+                      Review
                     </Button>
                   )}
                 </div>
@@ -1793,15 +1852,15 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
                 <div className="status-mini-card warning">
                   <div className="status-mini-top">
                     <div>
-                      <div className="status-mini-title">Awaiting Holder Response</div>
-                      <div className="status-mini-count">{requestsAwaitingHolder.length}</div>
+                      <div className="status-mini-title">Waiting for the person</div>
+                      <div className="status-mini-count"><AnimatedNumber value={requestsAwaitingHolder.length} /></div>
                     </div>
-                    <div className="status-mini-icon" style={{ background: "#FEF3C7", color: "#D97706" }}>
+                    <div className="status-mini-icon" style={{ background: "var(--warning-bg)", color: "var(--warning-text)" }}>
                       <ClockCircleOutlined />
                     </div>
                   </div>
                   <div className="status-mini-desc">
-                    Dispatched proof inquiries awaiting holder presentation submission.
+                    Requests sent that the person has not answered yet.
                   </div>
                   <Button
                     size="small"
@@ -1820,15 +1879,15 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
                 <div className="status-mini-card success">
                   <div className="status-mini-top">
                     <div>
-                      <div className="status-mini-title">Successfully Verified</div>
-                      <div className="status-mini-count">{completedPresentations.length}</div>
+                      <div className="status-mini-title">Verified</div>
+                      <div className="status-mini-count"><AnimatedNumber value={completedPresentations.length} /></div>
                     </div>
-                    <div className="status-mini-icon" style={{ background: "#DCFCE7", color: "#16A34A" }}>
+                    <div className="status-mini-icon" style={{ background: "var(--success-bg)", color: "var(--success-text)" }}>
                       <CheckCircleOutlined />
                     </div>
                   </div>
                   <div className="status-mini-desc">
-                    Credentials validated against issuer ledger anchors and non-revocation state.
+                    Details confirmed as genuine and not cancelled.
                   </div>
                   <Button
                     size="small"
@@ -1844,30 +1903,45 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
                 <div className="status-mini-card muted">
                   <div className="status-mini-top">
                     <div>
-                      <div className="status-mini-title">Rejected / Declined</div>
-                      <div className="status-mini-count">{failedOrRejectedPresentations.length}</div>
+                      <div className="status-mini-title">Not verified or declined</div>
+                      <div className="status-mini-count"><AnimatedNumber value={failedOrRejectedPresentations.length} /></div>
                     </div>
-                    <div className="status-mini-icon" style={{ background: "#F1F5F9", color: "#64748B" }}>
+                    <div className="status-mini-icon" style={{ background: "var(--surface-2)", color: "var(--text-muted)" }}>
                       <CloseCircleOutlined />
                     </div>
                   </div>
                   <div className="status-mini-desc">
-                    Inquiries rejected or declined by holder wallets.
+                    Requests you rejected, or the person declined.
                   </div>
                   <span style={{ fontSize: 11, color: "var(--text-muted)" }}>
-                    Audited in verification history
+                    Listed in verification history
                   </span>
                 </div>
               </div>
+            </div>
+
+            {/* Verification activity over the last 14 days, from your own records */}
+            <div className="content-card animate-in-d2">
+              <div className="chart-card-head">
+                <h3>Verification requests, last 14 days</h3>
+                <span>{presentations.length} in total</span>
+              </div>
+              <BarChart
+                data={countByDay(presentations, 14)}
+                height={190}
+                label="Verification requests per day"
+                valueLabel="requests"
+                emptyText="No verification requests in the last 14 days."
+              />
             </div>
 
             {/* Recent Verification Activity */}
             <div className="content-card animate-in-d2">
               <div className="issuance-subtab-toolbar" style={{ borderBottom: "none", paddingBottom: 0, marginBottom: 16 }}>
                 <div>
-                  <h2 className="issuance-subtab-title" style={{ fontSize: 17 }}>Recent Verification Activity</h2>
+                  <h2 className="issuance-subtab-title" style={{ fontSize: 17 }}>Recent requests</h2>
                   <p className="issuance-subtab-desc">
-                    Latest credential presentations and dispatched verification inquiries
+                    The latest verification requests you sent
                   </p>
                 </div>
                 <Space>
@@ -1875,11 +1949,11 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
                     type="primary"
                     icon={<PlusOutlined />}
                     onClick={() => handleOpenCreateRequest()}
-                    style={{ background: "#1B365D", borderColor: "#1B365D" }}
+                    style={{ background: "var(--primary-dark)", borderColor: "var(--primary-color)" }}
                   >
-                    Dispatch Proof Request
+                    New verification request
                   </Button>
-                  <Button type="link" onClick={() => navigate("/verifier-proof-requests")} style={{ fontWeight: 600, color: "#2563EB" }}>
+                  <Button type="link" onClick={() => navigate("/verifier-proof-requests")} style={{ fontWeight: 600, color: "var(--primary-color)" }}>
                     View All Requests <ArrowRightOutlined />
                   </Button>
                 </Space>
@@ -1905,9 +1979,9 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
           <div className="content-card animate-in-d1">
             <div className="issuance-subtab-toolbar">
               <div>
-                <h2 className="issuance-subtab-title">Proof Requests</h2>
+                <h2 className="issuance-subtab-title">Verification requests</h2>
                 <p className="issuance-subtab-desc">
-                  Dispatch proof inquiries, inspect incoming credential presentations, and validate cryptographic proofs.
+                  Ask people to share details from their documents, then check what they share.
                 </p>
               </div>
               <Space>
@@ -1915,15 +1989,15 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
                   icon={<FileProtectOutlined />}
                   onClick={() => setIsTemplatesModalOpen(true)}
                 >
-                  Proof Templates
+                  Request templates
                 </Button>
                 <Button
                   type="primary"
                   icon={<PlusOutlined />}
                   onClick={() => handleOpenCreateRequest()}
-                  style={{ background: "#1B365D", borderColor: "#1B365D" }}
+                  style={{ background: "var(--primary-dark)", borderColor: "var(--primary-color)" }}
                 >
-                  Dispatch Proof Request
+                  New verification request
                 </Button>
               </Space>
             </div>
@@ -1943,14 +2017,14 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
                   type={statusFilter === "presentation_received" ? "primary" : "default"}
                   onClick={() => setStatusFilter("presentation_received")}
                 >
-                  Presentation Received ({presentationsAwaitingVerification.length})
+                  Details received ({presentationsAwaitingVerification.length})
                 </Button>
                 <Button
                   size="small"
                   type={statusFilter === "awaiting_presentation" ? "primary" : "default"}
                   onClick={() => setStatusFilter("awaiting_presentation")}
                 >
-                  Awaiting Presentation ({requestsAwaitingHolder.length})
+                  Waiting for the person ({requestsAwaitingHolder.length})
                 </Button>
                 <Button
                   size="small"
@@ -1964,13 +2038,13 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
                   type={statusFilter === "rejected" ? "primary" : "default"}
                   onClick={() => setStatusFilter("rejected")}
                 >
-                  Rejected ({failedOrRejectedPresentations.length})
+                  Not verified or declined ({failedOrRejectedPresentations.length})
                 </Button>
               </div>
 
               <Input
                 prefix={<SearchOutlined style={{ color: "var(--text-muted)" }} />}
-                placeholder="Filter by ID, holder, or title..."
+                placeholder="Search by person, request or reference"
                 value={searchFilter}
                 onChange={(e) => setSearchFilter(e.target.value)}
                 className="verifier-table-search-input"
@@ -1989,11 +2063,11 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
               locale={{
                 emptyText: (
                   <Empty
-                    description="No proof requests found matching filter"
+                    description="No verification requests here"
                     image={Empty.PRESENTED_IMAGE_SIMPLE}
                   >
                     <Button type="primary" size="small" onClick={() => handleOpenCreateRequest()}>
-                      Create Proof Request
+                      New verification request
                     </Button>
                   </Empty>
                 ),
@@ -2009,14 +2083,11 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
           <div className="content-card animate-in-d1">
             <div className="issuance-subtab-toolbar">
               <div>
-                <h2 className="issuance-subtab-title">Verification History & Audit Log</h2>
+                <h2 className="issuance-subtab-title">Verification history</h2>
                 <p className="issuance-subtab-desc">
-                  Searchable historical record of verified credentials, rejected presentations, and proof outcomes.
+                  Every finished verification and its result.
                 </p>
               </div>
-              <Tag color="cyan" icon={<AuditOutlined />}>
-                Audit Trail Active • Development Mode
-              </Tag>
             </div>
 
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12, marginBottom: 16 }}>
@@ -2040,13 +2111,13 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
                   type={historyFilter === "rejected" ? "primary" : "default"}
                   onClick={() => setHistoryFilter("rejected")}
                 >
-                  Rejected ({failedOrRejectedPresentations.length})
+                  Not verified or declined ({failedOrRejectedPresentations.length})
                 </Button>
               </div>
 
               <Input
                 prefix={<SearchOutlined style={{ color: "var(--text-muted)" }} />}
-                placeholder="Search history by holder, title, ID..."
+                placeholder="Search by person, request or reference"
                 value={historySearch}
                 onChange={(e) => setHistorySearch(e.target.value)}
                 className="verifier-table-search-input"
@@ -2063,7 +2134,7 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
               className="issuance-table"
               scroll={{ x: 960 }}
               locale={{
-                emptyText: <Empty description="No verification history records found" image={Empty.PRESENTED_IMAGE_SIMPLE} />,
+                emptyText: <Empty description="No finished verifications yet" image={Empty.PRESENTED_IMAGE_SIMPLE} />,
               }}
             />
           </div>
@@ -2076,25 +2147,25 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
           <div className="content-card animate-in-d1">
             <div className="issuance-subtab-toolbar">
               <div>
-                <h2 className="issuance-subtab-title">Holder Connections</h2>
+                <h2 className="issuance-subtab-title">Connected people</h2>
                 <p className="issuance-subtab-desc">
-                  Pairwise encrypted DIDComm connection channels with digital identity holders.
+                  People who connected their digital identity wallet to your organization.
                 </p>
               </div>
               <Button
                 type="primary"
                 icon={<LinkOutlined />}
                 onClick={() => setIsConnectionModalOpen(true)}
-                style={{ background: "#1B365D", borderColor: "#1B365D" }}
+                style={{ background: "var(--primary-dark)", borderColor: "var(--primary-color)" }}
               >
-                Open Connection Manager
+                Manage connections
               </Button>
             </div>
 
             <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 16 }}>
               <Input
                 prefix={<SearchOutlined style={{ color: "var(--text-muted)" }} />}
-                placeholder="Search holder connections..."
+                placeholder="Search connected people"
                 value={connectionSearch}
                 onChange={(e) => setConnectionSearch(e.target.value)}
                 className="verifier-table-search-input"
@@ -2111,7 +2182,7 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
               className="issuance-table"
               scroll={{ x: 800 }}
               locale={{
-                emptyText: <Empty description="No holder connections found" image={Empty.PRESENTED_IMAGE_SIMPLE} />,
+                emptyText: <Empty description="No one is connected yet" image={Empty.PRESENTED_IMAGE_SIMPLE} />,
               }}
             />
           </div>
@@ -2123,13 +2194,13 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
         <Modal
           title={
             <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-              <div style={{ width: 32, height: 32, borderRadius: 8, background: "#EFF6FF", color: "#2563EB", display: "flex", alignItems: "center", justifyContent: "center" }}>
+              <div style={{ width: 32, height: 32, borderRadius: 8, background: "var(--primary-light)", color: "var(--primary-color)", display: "flex", alignItems: "center", justifyContent: "center" }}>
                 <ScanOutlined />
               </div>
               <div>
-                <div style={{ fontSize: 16, fontWeight: 700 }}>Dispatch Proof Request</div>
+                <div style={{ fontSize: 16, fontWeight: 700 }}>New verification request</div>
                 <div style={{ fontSize: 12, color: "var(--text-secondary)", fontWeight: 400 }}>
-                  Configure required attributes, predicates, and recipient holder connection
+                  Choose who to ask and which details they should share
                 </div>
               </div>
             </div>
@@ -2155,11 +2226,11 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
             {/* 1. Recipient Connection */}
             <Form.Item
               name="connectionId"
-              label="Recipient Holder Connection"
-              rules={[{ required: true, message: "Please select a holder connection" }]}
+              label="Send to"
+              rules={[{ required: true, message: "Choose a person" }]}
             >
               <Select
-                placeholder="Select connected holder wallet"
+                placeholder="Choose a person"
                 showSearch
                 optionFilterProp="children"
                 onChange={() => setInFlightConflict(null)}
@@ -2175,19 +2246,19 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
             {/* 2. Attribute source: Own Template vs Credential Catalog */}
             <div style={{ marginBottom: 16 }}>
               <label style={{ display: "block", marginBottom: 6, fontWeight: 600, fontSize: 13 }}>
-                Attribute Source:
+                Choose details from:
               </label>
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
                 {[
                   {
                     id: "own",
-                    title: "Own Template",
-                    desc: "Add your own requested attributes manually",
+                    title: "Your own list",
+                    desc: "Type the details you want to ask for",
                   },
                   {
                     id: "catalog",
-                    title: "Credential Catalog",
-                    desc: "Pick a schema and select its attributes",
+                    title: "Document list",
+                    desc: "Pick a document type and choose its details",
                   },
                 ].map((opt) => (
                   <div
@@ -2210,7 +2281,7 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
                           : "1px solid var(--border-color, #e2e8f0)",
                       background:
                         requestMode === opt.id
-                          ? "#EFF6FF"
+                          ? "var(--primary-light)"
                           : "var(--surface-2, #f8fafc)",
                       cursor: "pointer",
                       transition: "all 0.15s ease",
@@ -2222,7 +2293,7 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
                         fontSize: 12.5,
                         color:
                           requestMode === opt.id
-                            ? "#2563EB"
+                            ? "var(--primary-color)"
                             : "var(--text-primary)",
                       }}
                     >
@@ -2242,14 +2313,14 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
                 <div className="catalog-browser-header">
                   <div>
                     <label style={{ fontWeight: 600, fontSize: 13, margin: 0 }}>
-                      Credential Catalog:
+                      Document list:
                     </label>
                     {!catalogLoading && catalogIssuerGroups.length > 0 && (
                       <span className="catalog-browser-summary">
                         {catalogIssuerGroups.length}{" "}
-                        {catalogIssuerGroups.length === 1 ? "issuer" : "issuers"} •{" "}
+                        {catalogIssuerGroups.length === 1 ? "organization" : "organizations"} •{" "}
                         {catalogSchemas.length}{" "}
-                        {catalogSchemas.length === 1 ? "schema" : "schemas"}
+                        {catalogSchemas.length === 1 ? "document type" : "document types"}
                       </span>
                     )}
                   </div>
@@ -2282,22 +2353,22 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
                       allowClear
                       loading={catalogLoading}
                       placeholder={
-                        catalogLoading ? "Loading issuers..." : "Select an issuer"
+                        catalogLoading ? "Loading organizations..." : "Choose an issuing organization"
                       }
                       value={selectedCatalogIssuerKey || undefined}
                       onChange={handleCatalogIssuerChange}
                       optionFilterProp="searchText"
                       notFoundContent={
                         catalogLoading
-                          ? "Loading issuers..."
-                          : catalogError || "No issuers found"
+                          ? "Loading organizations..."
+                          : catalogError || "No issuing organizations found"
                       }
                       style={{ width: "100%" }}
                       options={catalogIssuerGroups.map((grp) => ({
                         value: grp.key,
                         searchText: `${grp.issuerName} ${grp.issuerDid} ${grp.issuerDomain}`,
                         label: `${grp.issuerName} (${grp.schemas.length} ${
-                          grp.schemas.length === 1 ? "schema" : "schemas"
+                          grp.schemas.length === 1 ? "document type" : "document types"
                         })`,
                         grp,
                       }))}
@@ -2308,7 +2379,7 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
                           <div className="catalog-select-option-row">
                             <div className="catalog-select-option-main">
                               <span className="catalog-select-option-title">
-                                <BankOutlined style={{ color: "#2563EB", marginRight: 6 }} />
+                                <BankOutlined style={{ color: "var(--primary-color)", marginRight: 6 }} />
                                 {grp.issuerName}
                               </span>
                               {(grp.issuerDid || grp.issuerDomain) && (
@@ -2321,7 +2392,7 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
                             </div>
                             <Tag color="blue" style={{ marginInlineEnd: 0, flexShrink: 0 }}>
                               {grp.schemas.length}{" "}
-                              {grp.schemas.length === 1 ? "schema" : "schemas"}
+                              {grp.schemas.length === 1 ? "document type" : "document types"}
                             </Tag>
                           </div>
                         );
@@ -2340,22 +2411,22 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
                       loading={issuerSchemasLoading}
                       placeholder={
                         !selectedCatalogIssuerKey
-                          ? "Select an issuer first"
+                          ? "Choose an organization first"
                           : issuerSchemasLoading
-                          ? "Loading schemas..."
+                          ? "Loading document types..."
                           : selectedIssuerSchemas.length === 0
-                          ? "No schemas available"
-                          : "Select a schema"
+                          ? "No document types available"
+                          : "Choose a document type"
                       }
                       value={selectedCatalogSchemaId || undefined}
                       onChange={handleCatalogSchemaChange}
                       optionFilterProp="searchText"
                       notFoundContent={
                         !selectedCatalogIssuerKey
-                          ? "Select an issuer first"
+                          ? "Choose an organization first"
                           : issuerSchemasLoading
-                          ? "Loading schemas..."
-                          : "No schemas published by this issuer"
+                          ? "Loading document types..."
+                          : "This organization has no document types yet"
                       }
                       style={{ width: "100%" }}
                       options={selectedIssuerSchemas.map((schema) => ({
@@ -2365,7 +2436,7 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
                         )}`,
                         label: `${schema.schemaName} (v${schema.version}) — ${
                           schema.attributes.length
-                        } ${schema.attributes.length === 1 ? "attr" : "attrs"}`,
+                        } ${schema.attributes.length === 1 ? "detail" : "details"}`,
                         schema,
                       }))}
                       optionRender={(option) => {
@@ -2377,7 +2448,7 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
                               (schema.attributes.length > 4
                                 ? ` +${schema.attributes.length - 4} more`
                                 : "")
-                            : "No listed attributes";
+                            : "No details listed";
                         return (
                           <div className="catalog-select-option-row">
                             <div className="catalog-select-option-main">
@@ -2391,9 +2462,9 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
                                 {attrPreview}
                               </span>
                             </div>
-                            <Tag color="geekblue" style={{ marginInlineEnd: 0, flexShrink: 0 }}>
+                            <Tag style={{ marginInlineEnd: 0, flexShrink: 0 }}>
                               {schema.attributes.length}{" "}
-                              {schema.attributes.length === 1 ? "attr" : "attrs"}
+                              {schema.attributes.length === 1 ? "detail" : "details"}
                             </Tag>
                           </div>
                         );
@@ -2406,9 +2477,9 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
                   <div
                     style={{
                       marginTop: 10,
-                      border: "1px solid #DBEAFE",
-                      background: "#F8FBFF",
-                      borderRadius: 10,
+                      border: "1px solid var(--info-border)",
+                      background: "var(--surface-hover)",
+                      borderRadius: 8,
                       padding: 14,
                     }}
                   >
@@ -2439,7 +2510,7 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
                           style={{ padding: 0 }}
                           onClick={selectAllCatalogAttributes}
                         >
-                          Select All
+                          Select all
                         </Button>
                         <Button
                           size="small"
@@ -2447,7 +2518,7 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
                           style={{ padding: 0 }}
                           onClick={clearCatalogAttributes}
                         >
-                          Clear Attrs
+                          Clear
                         </Button>
                         <Button
                           size="small"
@@ -2497,10 +2568,10 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
             )}
 
             {/* 3. Requested Attributes to Reveal */}
-            <div style={{ background: "var(--surface-2, #f8fafc)", border: "1px solid var(--border-color, #e2e8f0)", padding: 14, borderRadius: 10, marginBottom: 16 }}>
+            <div style={{ background: "var(--surface-2, var(--surface-hover))", border: "1px solid var(--border-color, var(--border-color))", padding: 14, borderRadius: 8, marginBottom: 16 }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10, gap: 8, flexWrap: "wrap" }}>
                 <label style={{ fontWeight: 600, fontSize: 13, margin: 0 }}>
-                  Requested Attributes to Reveal:
+                  Details to ask for:
                 </label>
                 <Tag color="blue" style={{ marginInlineEnd: 0 }}>
                   {requestedAttributes.length} selected
@@ -2509,7 +2580,7 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
 
               <Space.Compact style={{ width: "100%", marginBottom: 12 }}>
                 <Input
-                  placeholder="Add your own attribute name (e.g. full_name)"
+                  placeholder="Add a detail, e.g. full_name"
                   value={customAttribute}
                   onChange={(e) => setCustomAttribute(e.target.value)}
                   onPressEnter={(e) => {
@@ -2529,7 +2600,7 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
 
               {requestedAttributes.length === 0 ? (
                 <div style={{ fontSize: 12, color: "var(--text-muted)", padding: "6px 0" }}>
-                  No attributes selected yet. Add your own or pick a credential catalog schema.
+                  No details chosen yet. Type your own or pick them from the document list.
                 </div>
               ) : (
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
@@ -2537,7 +2608,7 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
                     <Tag
                       key={attr.name}
                       closable
-                      color={attr.source === "catalog" ? "blue" : "geekblue"}
+                      color={attr.source === "catalog" ? "blue" : "default"}
                       onClose={() => removeRequestedAttribute(attr.name)}
                       style={{ marginInlineEnd: 0 }}
                     >
@@ -2551,25 +2622,25 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
             {/* 4. Title & Purpose */}
             <Form.Item
               name="requestName"
-              label="Proof Inquiry Title"
-              rules={[{ required: true, message: "Please enter inquiry title" }]}
+              label="Request title"
+              rules={[{ required: true, message: "Enter a title" }]}
             >
-              <Input placeholder="e.g. Identity & Age Verification, Degree Background Check" />
+              <Input placeholder="e.g. Age check, Degree check" />
             </Form.Item>
 
-            <Form.Item name="comment" label="Verification Purpose / Note to Holder">
+            <Form.Item name="comment" label="Why you are asking (the person sees this)">
               <Input.TextArea
                 rows={2}
-                placeholder="Explain why this credential presentation is being requested..."
+                placeholder="e.g. To confirm your degree for the job application"
               />
             </Form.Item>
 
             {/* 5. Zero-Knowledge Predicates */}
             <div
               style={{
-                background: predicateEnabled ? "#F0FDF4" : "var(--surface-2, #f8fafc)",
+                background: predicateEnabled ? "var(--success-bg)" : "var(--surface-2, #f8fafc)",
                 border: predicateEnabled ? "1px solid #BBF7D0" : "1px solid var(--border-color, #e2e8f0)",
-                borderRadius: 10,
+                borderRadius: 8,
                 padding: 14,
                 marginBottom: 16,
                 transition: "all 0.2s ease",
@@ -2577,11 +2648,11 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
             >
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                 <div>
-                  <strong style={{ fontSize: 13, color: predicateEnabled ? "#166534" : "var(--text-primary)" }}>
-                    Zero-Knowledge Predicate Rule
+                  <strong style={{ fontSize: 13, color: predicateEnabled ? "var(--success-color)" : "var(--text-primary)" }}>
+                    Check a number without seeing it
                   </strong>
                   <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>
-                    Prove numerical criteria without leaking exact underlying value
+                    For example, confirm age is at least 18 without learning the date of birth
                   </div>
                 </div>
                 <Switch checked={predicateEnabled} onChange={setPredicateEnabled} />
@@ -2590,7 +2661,7 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
               {predicateEnabled && (
                 <div style={{ display: "flex", gap: 10, marginTop: 12, alignItems: "center" }}>
                   <Input
-                    placeholder="Attribute"
+                    placeholder="Detail"
                     value={predicateAttr}
                     onChange={(e) => setPredicateAttr(e.target.value)}
                     style={{ width: "40%" }}
@@ -2602,7 +2673,7 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
                     <Option value="<">&lt; (Less than)</Option>
                   </Select>
                   <Input
-                    placeholder="Threshold"
+                    placeholder="Value"
                     value={predicateVal}
                     onChange={(e) => setPredicateVal(e.target.value)}
                     style={{ width: "35%" }}
@@ -2614,12 +2685,12 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
             {/* 6. Issuer Restrictions (Optional) */}
             <div style={{ marginBottom: 16 }}>
               <Checkbox checked={hasRestrictions} onChange={(e) => setHasRestrictions(e.target.checked)}>
-                <span style={{ fontSize: 12.5 }}>Restrict verification to specific Issuer DID (Optional)</span>
+                <span style={{ fontSize: 12.5 }}>Only accept documents from one organization (optional)</span>
               </Checkbox>
               {hasRestrictions && (
                 <div style={{ marginTop: 8 }}>
                   <Input
-                    placeholder="e.g. did:sov:WRfXPg8EcRocfd24AZH356"
+                    placeholder="Organization ID address"
                     value={restrictionIssuerDid}
                     onChange={(e) => setRestrictionIssuerDid(e.target.value)}
                   />
@@ -2630,9 +2701,9 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
             {/* 7. Verification Review Policy */}
             <div
               style={{
-                background: manualReviewEnabled ? "#EFF6FF" : "var(--surface-2, #f8fafc)",
+                background: manualReviewEnabled ? "var(--primary-light)" : "var(--surface-2, #f8fafc)",
                 border: manualReviewEnabled ? "1px solid #BFDBFE" : "1px solid var(--border-color, #e2e8f0)",
-                borderRadius: 10,
+                borderRadius: 8,
                 padding: 14,
                 marginBottom: 16,
                 transition: "all 0.2s ease",
@@ -2640,13 +2711,13 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
             >
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                 <div>
-                  <strong style={{ fontSize: 13, color: manualReviewEnabled ? "#1D4ED8" : "var(--text-primary)" }}>
-                    Manual Verifier Review &amp; Confirmation
+                  <strong style={{ fontSize: 13, color: manualReviewEnabled ? "var(--primary-color)" : "var(--text-primary)" }}>
+                    Check details myself before verifying
                   </strong>
                   <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>
                     {manualReviewEnabled
-                      ? "Holder presentations will pause at 'Presentation Received' for verifier manual review before confirming."
-                      : "Presentations will be automatically verified as soon as holder submits proof."}
+                      ? "Shared details wait under 'Details received' until you check and verify them."
+                      : "Shared details are verified automatically as soon as the person shares them."}
                   </div>
                 </div>
                 <Switch checked={manualReviewEnabled} onChange={setManualReviewEnabled} />
@@ -2658,9 +2729,9 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
             {/* 8. Override Pending Proof Request (?force=true) */}
             <div
               style={{
-                background: forceOverrideInFlight ? "#FFFBEB" : "var(--surface-2, #f8fafc)",
+                background: forceOverrideInFlight ? "var(--warning-bg)" : "var(--surface-2, #f8fafc)",
                 border: forceOverrideInFlight ? "1px solid #FDE68A" : "1px solid var(--border-color, #e2e8f0)",
-                borderRadius: 10,
+                borderRadius: 8,
                 padding: 14,
                 marginBottom: 16,
                 transition: "all 0.2s ease",
@@ -2668,11 +2739,11 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
             >
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
                 <div>
-                  <strong style={{ fontSize: 13, color: forceOverrideInFlight ? "#B45309" : "var(--text-primary)" }}>
-                    Override Pending In-Flight Request
+                  <strong style={{ fontSize: 13, color: forceOverrideInFlight ? "var(--warning-color)" : "var(--text-primary)" }}>
+                    Replace a waiting request
                   </strong>
                   <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>
-                    Enable to bypass an existing unresponded proof request on this connection.
+                    Send this even if the person has not answered an earlier request.
                   </div>
                 </div>
                 <Switch
@@ -2689,12 +2760,12 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
               <Alert
                 type="warning"
                 showIcon
-                style={{ marginBottom: 16, borderRadius: 10 }}
-                message="Proof Request Already In-Flight for This Connection"
+                style={{ marginBottom: 16, borderRadius: 8 }}
+                message="This person already has a request waiting"
                 description={
                   <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                     <span>
-                      {inFlightConflict.message || "A proof request is already in-flight for this connection."}
+                      {inFlightConflict.message || "They have not answered your earlier request yet."}
                     </span>
                     {inFlightConflict.data && (
                       <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>
@@ -2709,7 +2780,7 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
                           </span>
                         )}
                         {inFlightConflict.data.pres_ex_id && (
-                          <div style={{ marginTop: 2, fontFamily: "monospace", fontSize: 11 }}>
+                          <div style={{ marginTop: 2, fontFamily: "var(--font-mono)", fontSize: 11 }}>
                             Exchange ID: {inFlightConflict.data.pres_ex_id}
                           </div>
                         )}
@@ -2721,7 +2792,7 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
                         size="small"
                         loading={submittingRequest}
                         onClick={() => dispatchProofRequest(inFlightConflict.payload, true)}
-                        style={{ background: "#D97706", borderColor: "#D97706" }}
+                        style={{ background: "var(--warning-color)", borderColor: "var(--warning-color)" }}
                       >
                         Override &amp; Send Anyway (?force=true)
                       </Button>
@@ -2749,9 +2820,9 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
                 htmlType="submit"
                 loading={submittingRequest}
                 icon={<SendOutlined />}
-                style={{ background: "#1B365D", borderColor: "#1B365D" }}
+                style={{ background: "var(--primary-dark)", borderColor: "var(--primary-color)" }}
               >
-                Dispatch Proof Request
+                Send request
               </Button>
             </div>
           </Form>
@@ -2763,7 +2834,7 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
         <Modal
           title={
             <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-              <div style={{ width: 34, height: 34, borderRadius: 8, background: "#EFF6FF", color: "#2563EB", display: "flex", alignItems: "center", justifyContent: "center" }}>
+              <div style={{ width: 34, height: 34, borderRadius: 8, background: "var(--primary-light)", color: "var(--primary-color)", display: "flex", alignItems: "center", justifyContent: "center" }}>
                 <FileProtectOutlined style={{ fontSize: 18 }} />
               </div>
               <div>
@@ -2792,12 +2863,12 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
                     key="verify"
                     type="primary"
                     icon={<CheckOutlined />}
-                    style={{ background: "#10B981", borderColor: "#10B981" }}
+                    style={{ background: "var(--success-color)", borderColor: "var(--success-color)" }}
                     onClick={() => {
                       handleApproveVerify(selectedRecordForDetails?.presentation_exchange_id || selectedRecordForDetails?.id);
                     }}
                   >
-                    Confirm &amp; Verify Presentation
+                    Verify
                   </Button>
                 ),
                 selectedRecordForDetails.state === "presentation_received" && (
@@ -2809,7 +2880,7 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
                       handleRejectPresentation(selectedRecordForDetails?.presentation_exchange_id || selectedRecordForDetails?.id);
                     }}
                   >
-                    Reject Presentation
+                    Reject
                   </Button>
                 ),
                 <Button
@@ -2829,74 +2900,59 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
         >
           {selectedRecordForDetails && (
             <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
-              {/* Verification Progress Timeline */}
-              <div style={{ background: "var(--surface-2, #f8fafc)", padding: "16px 20px", borderRadius: 10, border: "1px solid var(--border-color, #e2e8f0)" }}>
-                <div style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", color: "var(--text-muted)", marginBottom: 12, letterSpacing: "0.5px" }}>
-                  Verification Lifecycle Progress
-                </div>
-                {(() => {
-                  const state = selectedRecordForDetails.state;
-                  const isVerified = state === "verified" || selectedRecordForDetails.verified === "true";
-                  const isReceived = state === "presentation_received";
-                  const isRejected = state === "abandoned" || state === "rejected";
-
-                  let currentStep;
-                  let stepStatus;
-
-                  if (isVerified) {
-                    currentStep = 3;
-                    stepStatus = "finish";
-                  } else if (isRejected) {
-                    currentStep = isReceived ? 2 : 1;
-                    stepStatus = "error";
-                  } else if (isReceived) {
-                    currentStep = 1;
-                    stepStatus = "process";
-                  } else {
-                    currentStep = 0;
-                    stepStatus = "process";
-                  }
-
-                  return (
-                    <Steps
-                      size="small"
-                      current={currentStep}
-                      status={stepStatus}
-                      items={[
-                        { title: "Dispatched", description: "Request sent" },
-                        { title: "Presented", description: isReceived || isVerified ? "Received" : "Pending" },
-                        { title: "Validation", description: isVerified ? "Valid" : isRejected ? "Failed" : "Pending" },
-                        { title: "Outcome", description: isVerified ? "Verified" : isRejected ? "Rejected" : "In Progress" },
+              {/* Where this verification stands, then the result once it is final */}
+              {(() => {
+                const state = selectedRecordForDetails.state;
+                const isVerified = state === "verified" || selectedRecordForDetails.verified === "true";
+                const isReceived = state === "presentation_received" || state === "not_verified";
+                const isRejected = isUnsuccessful(state);
+                const current = isVerified ? 3 : isReceived ? 2 : 1;
+                const outcome = isVerified ? "success" : isRejected ? "failed" : "pending";
+                return (
+                  <div className="verif-detail-progress">
+                    <VerificationProgress
+                      current={current}
+                      outcome={outcome}
+                      steps={[
+                        { key: "sent", label: "Request sent" },
+                        { key: "shared", label: "Details shared", hint: isReceived || isVerified ? "Received" : isRejected ? "Not shared" : "Waiting for the person" },
+                        { key: "checked", label: "Checked", hint: isVerified ? "Genuine" : isRejected ? "Stopped" : isReceived ? "Your turn" : "" },
+                        { key: "result", label: "Result" },
                       ]}
                     />
-                  );
-                })()}
-              </div>
-
-              {/* Status Header Alert */}
-              {selectedRecordForDetails.rejection_reason && (
-                <Alert
-                  type="error"
-                  showIcon
-                  message="Presentation Rejected"
-                  description={`Reason: ${selectedRecordForDetails.rejection_reason}`}
-                />
-              )}
+                    {outcome !== "pending" && (
+                      <div className={`verif-result verif-result--${outcome}`} role="status">
+                        <ResultMark verified={outcome === "success"} size={44} />
+                        <div>
+                          <div className="verif-result-title">
+                            {isVerified ? "Verified" : state === "not_verified" ? "Not verified" : "Declined or cancelled"}
+                          </div>
+                          <div className="verif-result-text">
+                            {isVerified
+                              ? "The shared details are genuine and the document has not been cancelled."
+                              : selectedRecordForDetails.rejection_reason || "This verification did not finish."}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               {selectedRecordForDetails.state === "presentation_received" && (
                 <Alert
                   type="info"
                   showIcon
-                  icon={<AuditOutlined style={{ fontSize: 18, color: "#2563EB" }} />}
-                  message={<strong style={{ fontSize: 13.5 }}>Holder Attributes Presented for Review</strong>}
-                  description="The holder has submitted the requested credential claims. Please review the disclosed attributes below. When satisfied, click 'Confirm & Verify' to execute cryptographic ledger verification, or 'Reject' to decline."
-                  style={{ background: "#EFF6FF", borderColor: "#BFDBFE" }}
+                  icon={<AuditOutlined style={{ fontSize: 18, color: "var(--primary-color)" }} />}
+                  message={<strong style={{ fontSize: 13.5 }}>Details shared for you to check</strong>}
+                  description="The person shared the details below. Check them, then choose Verify to confirm they are genuine, or Reject."
+                  style={{ background: "var(--primary-light)", borderColor: "var(--info-border)" }}
                 />
               )}
 
               {/* Summary Metadata */}
               <Descriptions bordered size="small" column={2} style={{ borderRadius: 8 }}>
-                <Descriptions.Item label="Holder Name" span={2}>
+                <Descriptions.Item label="Person" span={2}>
                   <strong style={{ fontSize: 13.5 }}>{getHolderDisplayName(selectedRecordForDetails, connections)}</strong>
                   {selectedRecordForDetails.presentation_exchange_id && (
                     <span className="mono-subtext" style={{ marginLeft: 10 }}>
@@ -2904,24 +2960,36 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
                     </span>
                   )}
                   {selectedRecordForDetails.holder_did && (
-                    <div className="mono-subtext" style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 2 }}>
-                      DID: {selectedRecordForDetails.holder_did}
+                    <div
+                      className="mono-subtext"
+                      title={selectedRecordForDetails.holder_did}
+                      style={{
+                        fontSize: 11,
+                        color: "var(--text-muted)",
+                        marginTop: 2,
+                        display: "-webkit-box",
+                        WebkitLineClamp: 2,
+                        WebkitBoxOrient: "vertical",
+                        overflow: "hidden",
+                      }}
+                    >
+                      ID address: {selectedRecordForDetails.holder_did}
                     </div>
                   )}
                 </Descriptions.Item>
-                <Descriptions.Item label="Current Status">
+                <Descriptions.Item label="Status">
                   {renderStatusBadge(selectedRecordForDetails)}
                 </Descriptions.Item>
-                <Descriptions.Item label="Created Date">
+                <Descriptions.Item label="Sent on">
                   {selectedRecordForDetails.created_at ? new Date(selectedRecordForDetails.created_at).toLocaleString() : "—"}
                 </Descriptions.Item>
                 {selectedRecordForDetails.completed_at && (
-                  <Descriptions.Item label="Completed Date" span={2}>
+                  <Descriptions.Item label="Completed on" span={2}>
                     {new Date(selectedRecordForDetails.completed_at).toLocaleString()}
                   </Descriptions.Item>
                 )}
                 {selectedRecordForDetails.comment && (
-                  <Descriptions.Item label="Inquiry Purpose" span={2}>
+                  <Descriptions.Item label="Reason" span={2}>
                     {selectedRecordForDetails.comment}
                   </Descriptions.Item>
                 )}
@@ -2937,12 +3005,14 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
                       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                         <span>Disclosed Credential Attributes {disclosedAttrs.length > 0 ? `(${disclosedAttrs.length})` : ""}</span>
                         <span style={{ fontSize: 11, fontWeight: 400, color: "var(--text-muted)" }}>
-                          Selective disclosure verified
+                          Only the requested details were shared
                         </span>
                       </div>
                     }
                   >
-                    {disclosedAttrs.length > 0 ? (
+                    {hasSeveralCredentials(selectedRecordForDetails) ? (
+                      <ClaimsByCredential record={selectedRecordForDetails} />
+                    ) : disclosedAttrs.length > 0 ? (
                       <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                         {disclosedAttrs.map((item) => (
                           <div
@@ -2952,26 +3022,38 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
                               justifyContent: "space-between",
                               alignItems: "center",
                               padding: "8px 12px",
-                              background: "var(--surface-2, #f8fafc)",
+                              background: "var(--surface-2, var(--surface-hover))",
                               borderRadius: 6,
-                              border: "1px solid var(--border-color, #e2e8f0)",
+                              border: "1px solid var(--border-color, var(--border-color))",
                             }}
                           >
                             <span style={{ fontWeight: 600, fontSize: 13, color: "var(--text-primary)" }}>
                               {item.label}
                             </span>
-                            <Tag color="geekblue" style={{ fontSize: 12.5, padding: "2px 10px", margin: 0, fontWeight: 500 }}>
+                            <Tag style={{ fontSize: 12.5, padding: "2px 10px", margin: 0, fontWeight: 500 }}>
                               {item.value}
                             </Tag>
                           </div>
                         ))}
                       </div>
+                    ) : selectedRecordForDetails.values_kept === false ? (
+                      <div style={{ padding: "12px 0", color: "var(--text-secondary)", fontSize: 13 }}>
+                        <InfoCircleOutlined style={{ marginRight: 6, color: "var(--primary-color)" }} />
+                        Values are not kept after verification. Only which details were shared is saved.
+                        {selectedRecordForDetails.shared_detail_names?.length > 0 && (
+                          <div style={{ marginTop: 8, display: "flex", flexWrap: "wrap", gap: 6 }}>
+                            {selectedRecordForDetails.shared_detail_names.map((n) => (
+                              <Tag key={n} style={{ margin: 0 }}>{n}</Tag>
+                            ))}
+                          </div>
+                        )}
+                      </div>
                     ) : (
                       <div style={{ padding: "12px 0", color: "var(--text-secondary)", fontSize: 13 }}>
-                        <InfoCircleOutlined style={{ marginRight: 6, color: "#2563EB" }} />
+                        <InfoCircleOutlined style={{ marginRight: 6, color: "var(--primary-color)" }} />
                         {selectedRecordForDetails.state === "request_sent"
-                          ? "Awaiting holder wallet submission. Requested attributes will appear here once presented."
-                          : "No raw attributes disclosed or attributes are concealed in zero-knowledge."}
+                          ? "Waiting for the person. The details appear here once they share them."
+                          : "No details were shown. Some checks can be confirmed without showing the value."}
                       </div>
                     )}
                   </Card>
@@ -2983,7 +3065,7 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
                 const preds = getPredicateResults(selectedRecordForDetails);
                 if (!preds || preds.length === 0) return null;
                 return (
-                  <Card size="small" title="Zero-Knowledge Predicates (Data Concealed)">
+                  <Card size="small" title="Checks done without showing the value">
                     <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                       {preds.map((pred) => (
                         <div
@@ -2993,19 +3075,19 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
                             justifyContent: "space-between",
                             alignItems: "center",
                             padding: "8px 12px",
-                            background: "#f0fdf4",
+                            background: "var(--success-bg)",
                             borderRadius: 6,
-                            border: "1px solid #bbf7d0",
+                            border: "1px solid var(--success-border)",
                           }}
                         >
                           <div>
-                            <strong style={{ fontSize: 13, color: "#166534" }}>{pred.name}</strong>
-                            <div style={{ fontSize: 11.5, color: "#15803d" }}>
+                            <strong style={{ fontSize: 13, color: "var(--success-text)" }}>{pred.name}</strong>
+                            <div style={{ fontSize: 11.5, color: "var(--success-text)" }}>
                               Condition: {pred.condition}
                             </div>
                           </div>
                           <Tag color="green" icon={<CheckCircleOutlined />}>
-                            SATISFIED (ZKP)
+                            Met
                           </Tag>
                         </div>
                       ))}
@@ -3024,53 +3106,64 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
                   selectedRecordForDetails.verified === "true" ||
                   selectedRecordForDetails.status === "verified";
                 const isReceived = state === "presentation_received";
+                const stopped = !isVerified && isUnsuccessful(state);
+                // A tick only for a check that passed; otherwise a neutral mark
+                const checkIcon = (passed) =>
+                  passed ? (
+                    <CheckCircleOutlined style={{ marginTop: 2, fontSize: 16 }} />
+                  ) : (
+                    <MinusCircleOutlined style={{ marginTop: 2, fontSize: 16, color: "var(--text-muted)" }} />
+                  );
+                const notChecked = stopped ? "Not checked, because this verification stopped." : "Not checked yet.";
                 const ledgerIds = extractLedgerIdentifiers(selectedRecordForDetails, catalogSchemas);
                 const hasRevocation = Boolean(ledgerIds.revRegId);
 
                 return (
                   <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                     <div style={{ fontSize: 12, fontWeight: 700, textTransform: "uppercase", color: "var(--text-muted)" }}>
-                      Cryptographic Verification Checks
+                      Checks
                     </div>
 
                     {/* Check 1: Proof Signature */}
                     <div className={`check-result-box ${isVerified ? "pass" : isReceived ? "info" : "warn"}`}>
-                      <CheckCircleOutlined style={{ marginTop: 2, fontSize: 16 }} />
+                      {checkIcon(isVerified)}
                       <div>
-                        <strong>Cryptographic Proof Signature:</strong>{" "}
+                        <strong>Signed by the issuing organization:</strong>{" "}
                         {isVerified ? (
                           <>
-                            Valid CL-Signature authenticated against Issuer Public Key on ledger
+                            Yes, the signature is genuine
                             {ledgerIds.issuerDid ? (
-                              <> (Issuer DID: <code style={{ fontSize: 11 }}>{ledgerIds.issuerDid}</code>)</>
+                              <> (organization ID address: <code style={{ fontSize: 11 }}>{ledgerIds.issuerDid}</code>)</>
                             ) : (
                               "."
                             )}
                           </>
                         ) : isReceived ? (
-                          "Proof presentation received from holder. Ready for cryptographic ledger verification."
+                          "Details received. Ready to check."
+                        ) : stopped ? (
+                          notChecked
                         ) : (
-                          "Pending presentation receipt from holder."
+                          "Waiting for the person to share."
                         )}
                       </div>
                     </div>
 
                     {/* Check 2: Schema & Cred Def Binding */}
                     <div className={`check-result-box ${isVerified ? "pass" : isReceived ? "info" : "warn"}`}>
-                      <CheckCircleOutlined style={{ marginTop: 2, fontSize: 16 }} />
+                      {checkIcon(isVerified)}
                       <div>
-                        <strong>Schema &amp; Credential Definition:</strong>{" "}
+                        <strong>Right kind of document:</strong>{" "}
                         {isVerified || isReceived ? (
                           ledgerIds.credDefId || ledgerIds.schemaId ? (
                             <>
-                              Verified matches approved template schema on ledger anchor
+                              Yes, it matches the document type you asked for
                               (Cred Def: <code style={{ fontSize: 11 }}>{ledgerIds.credDefId || ledgerIds.schemaId}</code>).
                             </>
                           ) : (
-                            "Verified against active verifiable credential template on ledger anchor."
+                            "Yes, it matches the document type you asked for."
                           )
                         ) : (
-                          "Pending schema binding verification."
+                          notChecked
                         )}
                       </div>
                     </div>
@@ -3078,25 +3171,25 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
                     {/* Check 3: Revocation Accumulator Status */}
                     <div className={`check-result-box ${hasRevocation ? (isVerified ? "pass" : isReceived ? "info" : "warn") : "info"}`}>
                       {hasRevocation ? (
-                        <CheckCircleOutlined style={{ marginTop: 2, fontSize: 16 }} />
+                        checkIcon(isVerified)
                       ) : (
-                        <InfoCircleOutlined style={{ marginTop: 2, fontSize: 16, color: "#64748b" }} />
+                        <InfoCircleOutlined style={{ marginTop: 2, fontSize: 16, color: "var(--text-muted)" }} />
                       )}
                       <div>
-                        <strong>Non-Revocation Accumulator Status:</strong>{" "}
+                        <strong>Not cancelled:</strong>{" "}
                         {hasRevocation ? (
                           isVerified ? (
                             <>
-                              Active. Accumulator witness confirms credential has not been revoked
+                              Yes, the issuing organization has not cancelled it
                               (Registry: <code style={{ fontSize: 11 }}>{ledgerIds.revRegId}</code>).
                             </>
                           ) : isReceived ? (
-                            "Accumulator witness received. Ready for cryptographic non-revocation check."
+                            "Ready to check."
                           ) : (
-                            "Pending real-time revocation accumulator validation."
+                            notChecked
                           )
                         ) : (
-                          "Non-revocation check not requested for this presentation exchange."
+                          "Cancellation was not checked for this request."
                         )}
                       </div>
                     </div>
@@ -3118,11 +3211,11 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
                         key: "advanced",
                         label: (
                           <span style={{ fontSize: 12, color: "var(--text-secondary)", fontWeight: 500 }}>
-                            Advanced Technical &amp; Ledger Identifiers
+                            Technical details
                           </span>
                         ),
                         children: (
-                          <div style={{ background: "var(--surface-2, #f8fafc)", padding: "12px 16px", borderRadius: 8, fontSize: 12, border: "1px solid var(--border-color, #e2e8f0)" }}>
+                          <div style={{ background: "var(--surface-2, var(--surface-hover))", padding: "12px 16px", borderRadius: 8, fontSize: 12, border: "1px solid var(--border-color, var(--border-color))" }}>
                             <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 6 }}>
                                 <span style={{ color: "var(--text-muted)", fontSize: 11, textTransform: "uppercase", fontWeight: 600 }}>Schema ID:</span>
@@ -3135,12 +3228,12 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
                                       icon={<CopyOutlined />}
                                       onClick={() => {
                                         navigator.clipboard.writeText(ledgerIds.schemaId);
-                                        message.success("Schema ID copied!");
+                                        message.success("Copied");
                                       }}
                                     />
                                   </Space>
                                 ) : (
-                                  <span style={{ color: "var(--text-muted)", fontSize: 11 }}>Not specified in proof restrictions</span>
+                                  <span style={{ color: "var(--text-muted)", fontSize: 11 }}>Not set for this request</span>
                                 )}
                               </div>
 
@@ -3155,12 +3248,12 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
                                       icon={<CopyOutlined />}
                                       onClick={() => {
                                         navigator.clipboard.writeText(ledgerIds.credDefId);
-                                        message.success("Cred Def ID copied!");
+                                        message.success("Copied");
                                       }}
                                     />
                                   </Space>
                                 ) : (
-                                  <span style={{ color: "var(--text-muted)", fontSize: 11 }}>Not specified in proof restrictions</span>
+                                  <span style={{ color: "var(--text-muted)", fontSize: 11 }}>Not set for this request</span>
                                 )}
                               </div>
 
@@ -3175,12 +3268,12 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
                                       icon={<CopyOutlined />}
                                       onClick={() => {
                                         navigator.clipboard.writeText(ledgerIds.issuerDid);
-                                        message.success("Issuer DID copied!");
+                                        message.success("Copied");
                                       }}
                                     />
                                   </Space>
                                 ) : (
-                                  <span style={{ color: "var(--text-muted)", fontSize: 11 }}>Awaiting presentation binding</span>
+                                  <span style={{ color: "var(--text-muted)", fontSize: 11 }}>Not known yet</span>
                                 )}
                               </div>
 
@@ -3195,16 +3288,16 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
                                       icon={<CopyOutlined />}
                                       onClick={() => {
                                         navigator.clipboard.writeText(ledgerIds.revRegId);
-                                        message.success("Revocation Registry ID copied!");
+                                        message.success("Copied");
                                       }}
                                     />
                                   </Space>
                                 ) : (
-                                  <span style={{ color: "var(--text-muted)", fontSize: 11 }}>None (Non-revocation check not requested)</span>
+                                  <span style={{ color: "var(--text-muted)", fontSize: 11 }}>None (cancellation was not checked)</span>
                                 )}
                               </div>
 
-                              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", paddingTop: 4, borderTop: "1px dashed var(--border-color, #e2e8f0)", flexWrap: "wrap", gap: 6 }}>
+                              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", paddingTop: 4, borderTop: "1px dashed var(--border-color, var(--border-color))", flexWrap: "wrap", gap: 6 }}>
                                 <span style={{ color: "var(--text-muted)", fontSize: 11, textTransform: "uppercase", fontWeight: 600 }}>Exchange Record:</span>
                                 <Space>
                                   <code style={{ fontSize: 11, color: "var(--text-secondary)", wordBreak: "break-all" }}>{exId}</code>
@@ -3214,7 +3307,7 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
                                     icon={<CopyOutlined />}
                                     onClick={() => {
                                       navigator.clipboard.writeText(exId);
-                                      message.success("Exchange ID copied!");
+                                      message.success("Copied");
                                     }}
                                   />
                                 </Space>
@@ -3237,14 +3330,14 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
         <Modal
           title={
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <QuestionCircleOutlined style={{ color: "#2563EB" }} />
-              <span>How SSI Verification Works</span>
+              <QuestionCircleOutlined style={{ color: "var(--primary-color)" }} />
+              <span>How verification works</span>
             </div>
           }
           open={isWorkflowModalOpen}
           onCancel={() => setIsWorkflowModalOpen(false)}
           onOk={() => setIsWorkflowModalOpen(false)}
-          okText="Got It"
+          okText="Got it"
           cancelButtonProps={{ style: { display: "none" } }}
           destroyOnHidden
           maskClosable={true}
@@ -3272,52 +3365,52 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
               }}
               style={{ minWidth: 90 }}
             >
-              Got It
+              Got it
             </Button>,
           ]}
         >
           <p style={{ fontSize: 13, color: "var(--text-secondary)", marginTop: 8 }}>
-            Self-Sovereign Identity enables verifiers to authenticate claims without seeing unnecessary personal data or contacting issuers in real time.
+            You can confirm a person's details are genuine without seeing more than you need, and without contacting the organization that issued them.
           </p>
 
           <div className="workflow-modal-steps">
             <div className="workflow-step-card">
               <div className="workflow-step-badge">1</div>
               <div className="workflow-step-body">
-                <h4>Craft Policy & Select Claims</h4>
-                <p>The verifier determines required attributes and optional zero-knowledge predicates (e.g. confirming age &ge; 18 without learning date of birth).</p>
+                <h4>Choose what to ask for</h4>
+                <p>Pick the details you need. You can also check a number without seeing it, such as age 18 or over without the date of birth.</p>
               </div>
             </div>
 
             <div className="workflow-step-card">
               <div className="workflow-step-badge">2</div>
               <div className="workflow-step-body">
-                <h4>Dispatch Request to Holder</h4>
-                <p>An encrypted DIDComm presentation exchange inquiry is securely transmitted to the candidate's digital identity wallet.</p>
+                <h4>Send the request</h4>
+                <p>The request goes securely to the person's digital identity wallet.</p>
               </div>
             </div>
 
             <div className="workflow-step-card">
               <div className="workflow-step-badge">3</div>
               <div className="workflow-step-body">
-                <h4>Receive Selective Disclosure</h4>
-                <p>The holder wallet generates a zero-knowledge cryptographic proof containing only the permitted claims, concealing all other credential fields.</p>
+                <h4>The person shares</h4>
+                <p>They agree to share only the details you asked for. The rest of their document stays private.</p>
               </div>
             </div>
 
             <div className="workflow-step-card">
               <div className="workflow-step-badge">4</div>
               <div className="workflow-step-body">
-                <h4>Cryptographic & Ledger Validation</h4>
-                <p>The verifier validates cryptographic signatures against the issuer's public key anchored on the ledger and checks real-time revocation status.</p>
+                <h4>Check it is genuine</h4>
+                <p>The portal confirms the issuing organization signed the document and has not cancelled it.</p>
               </div>
             </div>
 
             <div className="workflow-step-card">
               <div className="workflow-step-badge">5</div>
               <div className="workflow-step-body">
-                <h4>Verification Decision & Audit Trail</h4>
-                <p>Upon mathematical confirmation, access is granted and a local verification audit event is preserved without storing private personal data.</p>
+                <h4>Record the result</h4>
+                <p>The result is saved in your verification history.</p>
               </div>
             </div>
           </div>
@@ -3334,6 +3427,7 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
             loadData();
           }}
           connections={connections}
+          onChanged={loadData}
           onCreateInvitation={verifierService.createInvitation}
           onReceiveInvitation={verifierService.receiveInvitation}
           role="verifier"
@@ -3348,6 +3442,8 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
           onClose={() => setIsTemplatesModalOpen(false)}
           connections={connections}
           onRequestSent={loadData}
+          catalogSchemas={catalogSchemas}
+          catalogLoading={catalogLoading}
         />
       </div>
     </DashboardLayout>

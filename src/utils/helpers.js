@@ -16,3 +16,9 @@ export const normalizeTags = (raw) => {
 
   return list.map((t) => String(t).trim()).filter(Boolean);
 };
+/**
+ * Display-only: drops leading emoji/pictographs (and the space after them)
+ * from a stored title. The stored value is not changed.
+ */
+export const stripLeadingEmoji = (text) =>
+  String(text ?? "").replace(/^(?:\p{Extended_Pictographic}|\p{Emoji_Modifier}|\u200D|\uFE0F|\u20E3|\s)+/u, "");

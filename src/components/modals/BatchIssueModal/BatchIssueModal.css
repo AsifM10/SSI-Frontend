@@ -9,14 +9,14 @@
   gap: 12px;
   align-items: center;
   margin-bottom: 12px;
-  background: #f8fafc;
+  background: var(--surface-hover);
   padding: 10px 14px;
   border-radius: 8px;
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--border-color);
 }
 
 .batch-row-index {
   font-weight: 700;
-  color: #64748b;
+  color: var(--text-muted);
   width: 24px;
 }

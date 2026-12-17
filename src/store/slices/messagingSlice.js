@@ -1,6 +1,17 @@
 import { createSlice, createAsyncThunk } from "@reduxjs/toolkit";
 import { messagingApi } from "../../services/api/index.js";
 
+/** True for a message this account sent; false for one received from the other side. */
+export const isOwnMessage = (m) =>
+  m?.direction === "outgoing" || m?.state === "sent" || m?.sender === "me";
+
+/** Time a message was sent, as a number; the agent writes "2026-12-15 10:00:00.000000Z". */
+export const messageTime = (m) => {
+  const raw = m?.sent_time || m?.created_at || m?.createdAt || "";
+  const t = Date.parse(String(raw).replace(" ", "T"));
+  return Number.isNaN(t) ? 0 : t;
+};
+
 // Fetch Messages
 export const fetchBasicMessages = createAsyncThunk(
   "messaging/fetchMessages",
@@ -67,6 +78,8 @@ const messagingSlice = createSlice({
     addIncomingMessage: (state, action) => {
       const msg = action.payload;
       if (!msg) return;
+      const id = msg.id || msg.message_id;
+      if (id && state.messages.some((m) => (m.id || m.message_id) === id)) return;
       const normalized = {
         id: msg.id || msg.message_id || `msg-${Date.now()}`,
         connection_id: msg.connection_id || state.activeConnectionId,
@@ -99,8 +112,9 @@ const messagingSlice = createSlice({
       })
       .addCase(sendBasicMessage.fulfilled, (state, action) => {
         state.sending = false;
-        if (action.payload?.message) {
-          state.messages.push(action.payload.message);
+        const sent = action.payload?.message;
+        if (sent && !state.messages.some((m) => (m.id || m.message_id) === sent.id)) {
+          state.messages.push(sent);
         }
       })
       .addCase(sendBasicMessage.rejected, (state, action) => {

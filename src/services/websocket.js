@@ -4,13 +4,11 @@
  */
 
 import { store } from "../store/store";
-import { addNotification } from "../store/slices/notificationsSlice";
+import { fetchNotifications } from "../store/slices/notificationsSlice";
 import { addIncomingMessage } from "../store/slices/messagingSlice";
 import { fetchConnectionsList } from "../store/slices/connectionsSlice";
 import { fetchStoredCredentials, fetchCredentialOffers } from "../store/slices/holderSlice";
-import { fetchRecordedSchemas, fetchRecordedCredDefs } from "../store/slices/issuerSlice";
 import { fetchVerifications } from "../store/slices/verifierSlice";
-import { getManualAuthToken } from "./api/client";
 
 class SSIWebSocketClient {
   constructor() {
@@ -22,19 +20,19 @@ class SSIWebSocketClient {
     this.isConnected = false;
     this.listeners = new Map();
     this.user = null;
+    this.pendingKinds = new Set();
+    this.refreshTimer = null;
   }
 
   getWebSocketUrl() {
-    const apiBase = import.meta.env.VITE_API_BASE_URL || "http://localhost:5000/api/v1";
-    try {
+    const apiBase = import.meta.env.VITE_API_BASE_URL || "";
+    if (/^https?:\/\//i.test(apiBase)) {
       const parsed = new URL(apiBase);
-      const wsProtocol = parsed.protocol === "https:" ? "wss:" : "ws:";
-      return `${wsProtocol}//${parsed.host}/ws`;
-    } catch {
-      const loc = window.location;
-      const wsProtocol = loc.protocol === "https:" ? "wss:" : "ws:";
-      return `${wsProtocol}//${loc.hostname}:5000/ws`;
+      return `${parsed.protocol === "https:" ? "wss:" : "ws:"}//${parsed.host}/ws`;
     }
+    // Same origin: the dev server (and any reverse proxy) forwards /ws to the backend.
+    const loc = window.location;
+    return `${loc.protocol === "https:" ? "wss:" : "ws:"}//${loc.host}/ws`;
   }
 
   connect(user = null) {
@@ -47,15 +45,10 @@ class SSIWebSocketClient {
     }
 
     const wsUrl = this.getWebSocketUrl();
-    const token = getManualAuthToken() || localStorage.getItem("ssi_auth_token") || localStorage.getItem("ssi_api_key");
-
     try {
-      // Pass token as subprotocol if available so backend sec-websocket-protocol parser can authenticate
-      if (token) {
-        this.ws = new WebSocket(wsUrl, [token]);
-      } else {
-        this.ws = new WebSocket(wsUrl);
-      }
+      // Same-origin socket: the browser sends the HttpOnly session cookie with the handshake,
+      // so no key is put in the URL or the Sec-WebSocket-Protocol header.
+      this.ws = new WebSocket(wsUrl);
 
       this.ws.onopen = () => {
         this.isConnected = true;
@@ -108,8 +101,17 @@ class SSIWebSocketClient {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
+    if (this.refreshTimer) {
+      clearTimeout(this.refreshTimer);
+      this.refreshTimer = null;
+    }
+    this.pendingKinds = new Set();
     this.reconnectAttempts = 0;
+    this.user = null;
     if (this.ws) {
+      // A deliberate close must not trigger the reconnect in onclose
+      this.ws.onclose = null;
+      this.ws.onerror = null;
       try {
         this.ws.close(1000, "Normal closure by user");
       } catch {
@@ -118,6 +120,7 @@ class SSIWebSocketClient {
       this.ws = null;
     }
     this.isConnected = false;
+    this.emit("status", { connected: false });
   }
 
   handleIncomingEvent(payload) {
@@ -130,94 +133,59 @@ class SSIWebSocketClient {
       return;
     }
 
-    const topic = payload.topic || payload.event || payload.type;
+    const topic = String(payload.topic || payload.type || payload.event || "").toLowerCase();
     const data = payload.data || payload;
 
     // Dispatches to listeners
     this.emit(topic, payload);
     this.emit("*", payload);
 
-    // Auto-update Redux store based on topic
-    switch (topic) {
-      case "notifications":
-      case "notification":
-        store.dispatch(
-          addNotification({
-            id: data.id || `notif-${Date.now()}`,
-            title: data.title || "Notification",
-            message: data.message || data.description || "New system notification",
-            type: data.type || "info",
-            payload: data,
-          })
-        );
-        break;
+    // The backend sends both raw agent topics ("connections", "issue_credential_v2_0") and its
+    // own events ("connection:active", "credential:request_received").
+    const kind = /^(connections?|didexchange|out_of_band|qr)\b/.test(topic) ? "connection"
+      : /^basicmessages?\b/.test(topic) ? "message"
+      : /^(issue_credential|credentials?|credential_request)/.test(topic) ? "credential"
+      : /^(present_proof|proofs?)/.test(topic) ? "proof"
+      : /^notifications?/.test(topic) ? "notification"
+      : null;
+    if (!kind) return;
 
-      case "basicmessages":
-      case "basicmessage":
-        store.dispatch(
-          addIncomingMessage({
-            id: data.message_id || data.id || `msg-${Date.now()}`,
-            connection_id: data.connection_id,
-            content: data.content || data.message || "",
-            sent_time: data.sent_time || new Date().toISOString(),
-            direction: "incoming",
-            state: "received",
-          })
-        );
-        // Also trigger notification
-        store.dispatch(
-          addNotification({
-            title: "New Message",
-            message: `Message from connection: ${data.content || "New message received"}`,
-            type: "info",
-          })
-        );
-        break;
+    if (kind === "message" && data.connection_id) {
+      store.dispatch(
+        addIncomingMessage({
+          id: data.message_id || data.id || `msg-${Date.now()}`,
+          connection_id: data.connection_id,
+          content: data.content || data.message || "",
+          sent_time: data.sent_time || new Date().toISOString(),
+          // The agent also reports messages this account sent (state "sent")
+          direction: data.state === "sent" ? "outgoing" : "incoming",
+          state: data.state || "received",
+        })
+      );
+    }
 
-      case "connections":
-      case "connection":
-        store.dispatch(fetchConnectionsList());
-        store.dispatch(
-          addNotification({
-            title: "Connection Updated",
-            message: `Connection ${data.connection_id || ""} is now ${data.state || "active"}`,
-            type: "info",
-          })
-        );
-        break;
+    this.scheduleRefresh(kind);
+  }
 
-      case "issue_credential_v2_0":
-      case "credentials":
-      case "credential":
+  // Several events arrive for one change: reload once, from the server.
+  scheduleRefresh(kind) {
+    this.pendingKinds.add(kind);
+    if (this.refreshTimer) return;
+    this.refreshTimer = setTimeout(() => {
+      const kinds = this.pendingKinds;
+      this.pendingKinds = new Set();
+      this.refreshTimer = null;
+      const role = String(this.user?.role || "").toLowerCase();
+
+      store.dispatch(fetchNotifications());
+      if (kinds.has("connection")) store.dispatch(fetchConnectionsList());
+      if (kinds.has("credential") && role === "holder") {
         store.dispatch(fetchStoredCredentials());
         store.dispatch(fetchCredentialOffers());
-        store.dispatch(fetchRecordedSchemas());
-        store.dispatch(fetchRecordedCredDefs());
-        store.dispatch(
-          addNotification({
-            title: "Credential Update",
-            message: `Credential exchange state: ${payload.state || data.state || "updated"}`,
-            type: "success",
-          })
-        );
-        break;
-
-      case "present_proof_v2_0":
-      case "proof":
-      case "proofs":
-        store.dispatch(fetchVerifications());
-        store.dispatch(
-          addNotification({
-            title: "Proof Presentation Update",
-            message: `Proof state changed to: ${payload.state || data.state || "updated"}`,
-            type: "info",
-          })
-        );
-        break;
-
-      default:
-        break;
-    }
+      }
+      if (kinds.has("proof") && role === "verifier") store.dispatch(fetchVerifications());
+      this.emit("refresh", { kinds: [...kinds] });
+    }, 800);
   }
 
   on(event, callback) {

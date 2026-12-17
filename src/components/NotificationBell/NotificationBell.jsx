@@ -11,6 +11,9 @@ import {
   markNotificationRead,
 } from "../../store/slices/notificationsSlice";
 import "./NotificationBell.css";
+import { stripLeadingEmoji } from "../../utils/helpers";
+import { selectUser } from "../../store/slices/authSlice";
+import { notificationTarget } from "../../utils/notificationTarget";
 
 export const NotificationBell = () => {
   const navigate = useNavigate();
@@ -18,17 +21,21 @@ export const NotificationBell = () => {
   const notifications = useSelector(selectNotifications);
   const unreadCount = useSelector(selectUnreadNotificationsCount);
   const [open, setOpen] = useState(false);
+  const role = useSelector(selectUser)?.role;
 
   useEffect(() => {
-    dispatch(fetchNotifications({ limit: 10 }));
+    dispatch(fetchNotifications());
   }, [dispatch]);
 
   const handleMarkAllRead = () => {
     dispatch(markAllNotificationsRead());
   };
 
-  const handleItemClick = (id) => {
-    dispatch(markNotificationRead(id));
+  // Open what the notification is about, not just mark it read.
+  const handleItemClick = (item) => {
+    if (!item.isRead) dispatch(markNotificationRead(item.id));
+    setOpen(false);
+    navigate(notificationTarget(role, item));
   };
 
   const popoverContent = (
@@ -56,9 +63,9 @@ export const NotificationBell = () => {
             <div
               key={item.id}
               className={`notification-item ${!item.isRead ? "unread" : ""}`}
-              onClick={() => handleItemClick(item.id)}
+              onClick={() => handleItemClick(item)}
             >
-              <div className="notification-item-title">{item.title}</div>
+              <div className="notification-item-title">{stripLeadingEmoji(item.title)}</div>
               <div className="notification-item-desc">{item.message}</div>
               <div className="notification-item-time">
                 {item.createdAt ? new Date(item.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : "Just now"}

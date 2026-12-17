@@ -16,13 +16,17 @@ import {
   Progress,
   Badge,
   Select,
+  Modal,
+  Alert,
 } from "antd";
+import { normalizePhone, phoneFormRule } from "../../utils/phone";
 import {
   UserOutlined,
   LockOutlined,
   UploadOutlined,
   DeleteOutlined,
-  SyncOutlined,
+  LaptopOutlined,
+  LogoutOutlined,
   CopyOutlined,
   FileDoneOutlined,
   PlusOutlined,
@@ -39,38 +43,39 @@ import {
   QrcodeOutlined,
   SaveOutlined,
   CameraOutlined,
-  FolderOpenOutlined,
 } from "@ant-design/icons";
 import { useSelector, useDispatch } from "react-redux";
 import DashboardLayout from "../../layouts/DashboardLayout/DashboardLayout";
 import { selectUser, setUser } from "../../store/slices/authSlice";
 import { profileApi } from "../../services/api/index.js";
+import { describeApiError } from "../../utils/apiErrors";
+import { useAuth } from "../../context/AuthContext";
 import "./ProfilePage.css";
 
 const ROLE_META = {
   verifier: {
-    label: "Verifier",
+    label: "Verifying organization",
     accent: "#0d9488",
-    tagColor: "cyan",
+    tagColor: "default",
     orgPlaceholder: "e.g. Global Audit Corp",
   },
   issuer: {
-    label: "Issuer",
-    accent: "#4f46e5",
-    tagColor: "purple",
+    label: "Issuing organization",
+    accent: "var(--primary-color)",
+    tagColor: "default",
     orgPlaceholder: "e.g. Apex Institute of Technology",
   },
   holder: {
-    label: "Holder",
-    accent: "#2563eb",
-    tagColor: "blue",
+    label: "Individual",
+    accent: "var(--primary-color)",
+    tagColor: "default",
     orgPlaceholder: "e.g. Independent / Student",
   },
   admin: {
-    label: "Admin",
-    accent: "#7c3aed",
-    tagColor: "magenta",
-    orgPlaceholder: "e.g. SSI Governance Consortium",
+    label: "Administrator",
+    accent: "var(--primary-color)",
+    tagColor: "default",
+    orgPlaceholder: "e.g. C-DAC Mumbai",
   },
 };
 
@@ -112,10 +117,26 @@ const OCCUPATION_OPTIONS = [
 const NAV_SECTIONS = [
   { key: "general", label: "General", icon: <UserOutlined /> },
   { key: "security", label: "Password & Security", icon: <LockOutlined /> },
-  { key: "apikeys", label: "API Keys", icon: <KeyOutlined /> },
-  { key: "dids", label: "Decentralized IDs", icon: <QrcodeOutlined /> },
-  { key: "documents", label: "Documents", icon: <FolderOpenOutlined /> },
+  { key: "apikeys", label: "API key", icon: <KeyOutlined /> },
+  { key: "sessions", label: "Sessions", icon: <LaptopOutlined /> },
+  { key: "dids", label: "ID addresses", icon: <QrcodeOutlined /> },
 ];
+
+/**
+ * The API sends snake_case names (profile_details, avatar_url, organization_name). Copy the ones
+ * this page reads to their camelCase names; the nested details object keeps its camelCase twins
+ * from the API client (see services/api/caseAliases.js).
+ */
+const normalizeProfile = (raw) => {
+  if (!raw || typeof raw !== "object") return {};
+  return {
+    ...raw,
+    profileDetails: raw.profileDetails || raw.profile_details || {},
+    avatarUrl: raw.avatarUrl ?? raw.avatar_url ?? null,
+    logoUrl: raw.logoUrl ?? raw.logo_url ?? null,
+    organizationName: raw.organizationName || raw.organization_name || "",
+  };
+};
 
 const extractProfileFields = (source, user) => {
   const p = source || {};
@@ -185,6 +206,7 @@ const extractProfileFields = (source, user) => {
 };
 
 export const ProfilePage = () => {
+  const { logout } = useAuth();
   const dispatch = useDispatch();
   const user = useSelector(selectUser);
 
@@ -198,15 +220,21 @@ export const ProfilePage = () => {
   const [apiKeys, setApiKeys] = useState([]);
   const [dids, setDids] = useState([]);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
-  const [uploadingDoc, setUploadingDoc] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
   const [changingPass, setChangingPass] = useState(false);
   const [creatingKey, setCreatingKey] = useState(false);
+  // A new or replaced key is returned once by the API and never again: show it until saved.
+  const [shownApiKey, setShownApiKey] = useState(null);
   const [passwordInput, setPasswordInput] = useState("");
-  const [uploadedDocs, setUploadedDocs] = useState([]);
 
   const currentRole = (profileData?.role || user?.role || "holder").toLowerCase();
   const roleMeta = useMemo(() => ROLE_META[currentRole] || ROLE_META.holder, [currentRole]);
+  // Only verifiers use an API key (to call the verifier API from their own server)
+  const canUseApiKey = currentRole === "verifier";
+  const navSections = useMemo(
+    () => NAV_SECTIONS.filter((item) => item.key !== "apikeys" || canUseApiKey),
+    [canUseApiKey]
+  );
 
   const primaryDid = useMemo(() => {
     return (
@@ -233,7 +261,7 @@ export const ProfilePage = () => {
     setLoading(true);
     try {
       const res = await profileApi.getMyProfile();
-      const p = res?.data?.user || res?.data?.profile || res?.data || res?.user || res || user || {};
+      const p = normalizeProfile(res?.data?.user || res?.data?.profile || res?.data || res?.user || res || user || {});
       setProfileData(p);
       syncFormValues(p);
     } catch {
@@ -278,12 +306,15 @@ export const ProfilePage = () => {
 
   const handleUpdateProfile = async (values) => {
     setSavingProfile(true);
+    // Saved in one form (+91XXXXXXXXXX); the form rule has already checked it.
+    const phoneCheck = values.phone ? normalizePhone(values.phone) : null;
+    const phoneValue = phoneCheck?.ok ? phoneCheck.value : values.phone || "";
     const payload = {
       first_name: values.first_name || "",
       last_name: values.last_name || "",
       contactEmail: values.email || "",
-      phone: values.phone || "",
-      contactPhone: values.phone || "",
+      phone: phoneValue,
+      contactPhone: phoneValue,
       designation: values.designation || "",
       organizationName: values.organization || "",
       organizationType: values.organizationType || "",
@@ -340,16 +371,8 @@ export const ProfilePage = () => {
       }
       message.success("Profile changes saved");
       fetchProfile();
-    } catch {
-      const mergedUser = { ...user, ...profileData, ...payload };
-      setProfileData(mergedUser);
-      dispatch(setUser(mergedUser));
-      try {
-        localStorage.setItem("user", JSON.stringify(mergedUser));
-      } catch {
-        // ignore storage errors
-      }
-      message.success("Profile saved for this session");
+    } catch (err) {
+      message.error(describeApiError(err, "Your profile changes could not be saved"));
     } finally {
       setSavingProfile(false);
     }
@@ -372,22 +395,18 @@ export const ProfilePage = () => {
     }
   };
 
-  const handleAvatarUpload = async ({ file }) => {
+  const handleAvatarUpload = async ({ file, onSuccess, onError }) => {
     setUploadingAvatar(true);
     try {
-      await profileApi.uploadAvatar(file);
+      const res = await profileApi.uploadAvatar(file);
+      const avatarUrl = res?.data?.avatar_url || res?.data?.avatarUrl || null;
+      onSuccess?.(res);
       message.success("Profile photo updated");
+      if (avatarUrl) dispatch(setUser({ ...user, avatarUrl }));
       fetchProfile();
-    } catch {
-      const reader = new FileReader();
-      reader.onload = (e) => {
-        const previewUrl = e.target.result;
-        const updated = { ...profileData, avatarUrl: previewUrl, avatar: previewUrl };
-        setProfileData(updated);
-        dispatch(setUser({ ...user, ...updated }));
-        message.success("Profile photo updated");
-      };
-      reader.readAsDataURL(file);
+    } catch (err) {
+      onError?.(err);
+      message.error(describeApiError(err, "Your profile photo could not be updated"));
     } finally {
       setUploadingAvatar(false);
     }
@@ -397,50 +416,26 @@ export const ProfilePage = () => {
     try {
       await profileApi.deleteAvatar();
       message.success("Profile photo removed");
+      dispatch(setUser({ ...user, avatarUrl: null, avatar: null }));
       fetchProfile();
-    } catch {
-      const updated = { ...profileData, avatarUrl: null, avatar: null };
-      setProfileData(updated);
-      dispatch(setUser({ ...user, ...updated }));
-      message.success("Profile photo removed");
-    }
-  };
-
-  const handleDocumentUpload = async ({ file }) => {
-    setUploadingDoc(true);
-    try {
-      await profileApi.uploadDocument(file);
-      setUploadedDocs((prev) => [
-        { name: file.name, uploadedAt: new Date().toLocaleDateString() },
-        ...prev,
-      ]);
-      message.success(`Uploaded ${file.name}`);
-    } catch {
-      message.error(`Failed to upload ${file.name}`);
-    } finally {
-      setUploadingDoc(false);
+    } catch (err) {
+      message.error(describeApiError(err, "Your profile photo could not be removed"));
     }
   };
 
   const handleCreateApiKey = async (values) => {
     setCreatingKey(true);
     try {
-      await profileApi.createApiKey(values.name);
-      message.success("API key created");
+      const res = await profileApi.createApiKey(values.name);
+      const raw = res?.data?.rawKey || res?.data?.apiKey;
+      if (raw) setShownApiKey({ name: res?.data?.name || values.name, key: raw });
+      else message.success("API key created");
       formApiKey.resetFields();
       fetchApiKeys();
-    } catch {
-      const generatedToken = `ak_live_${currentRole}_${Math.random().toString(36).substring(2, 10)}${Date.now().toString(36)}`;
-      const newKey = {
-        id: `key-${Date.now()}`,
-        name: values.name || "API Token",
-        key: generatedToken,
-        createdAt: new Date().toISOString(),
-        status: "active",
-      };
-      setApiKeys((prev) => [newKey, ...prev]);
-      formApiKey.resetFields();
-      message.success("API key created");
+    } catch (err) {
+      // Never show a made-up key: the user would copy something that does not work
+      if (err?.response?.data?.code === "API_KEY_EXISTS") fetchApiKeys();
+      message.error(describeApiError(err, "The API key could not be created"));
     } finally {
       setCreatingKey(false);
     }
@@ -449,25 +444,26 @@ export const ProfilePage = () => {
   const handleRevokeApiKey = async (id) => {
     try {
       await profileApi.revokeApiKey(id);
-      message.success("API key revoked");
+      message.success("API key deleted. You can create a new one.");
       fetchApiKeys();
-    } catch {
-      setApiKeys((prev) => prev.filter((k) => k.id !== id));
-      message.success("API key revoked");
+    } catch (err) {
+      // The key is still active: keep it listed so the user knows to try again
+      message.error(describeApiError(err, "The API key could not be deleted. It still works."));
     }
   };
 
-  const handleRotateApiKey = async (id, name) => {
+  // Signs out one sign-in session. This browser's own session goes through the normal logout.
+  const handleEndSession = async (record) => {
+    if (record.current) {
+      logout();
+      return;
+    }
     try {
-      await profileApi.rotateApiKey(id, name);
-      message.success("API key rotated");
+      await profileApi.revokeApiKey(record.id);
+      message.success("That session is signed out");
       fetchApiKeys();
-    } catch {
-      const rotatedToken = `ak_live_${currentRole}_${Math.random().toString(36).substring(2, 12)}`;
-      setApiKeys((prev) =>
-        prev.map((k) => (k.id === id ? { ...k, key: rotatedToken, createdAt: new Date().toISOString() } : k))
-      );
-      message.success("API key rotated");
+    } catch (err) {
+      message.error(describeApiError(err, "The session could not be signed out. It is still active."));
     }
   };
 
@@ -491,97 +487,78 @@ export const ProfilePage = () => {
     return { percent: score, status: "success", label: "Strong" };
   }, [passwordInput]);
 
-  const apiKeyColumns = [
+  // The list holds both the account's API key and its sign-in sessions; older servers send no kind
+  const isSession = (k) => k.kind === "session" || (!k.kind && String(k.name || "").startsWith("Browser Session"));
+  const isLive = (k) => !k.isRevoked && !k.revokedAt && !k.isExpired;
+  const activeApiKey = apiKeys.find((k) => !isSession(k) && isLive(k)) || null;
+  // This browser's own session is always shown, so it can be logged out from here
+  const sessions = apiKeys
+    .filter((k) => isSession(k) && (k.current || isLive(k)))
+    .sort((a, b) => (b.current ? 1 : 0) - (a.current ? 1 : 0) || new Date(b.lastUsedAt || b.createdAt) - new Date(a.lastUsedAt || a.createdAt));
+  const formatDateTime = (d) => (d ? new Date(d).toLocaleString() : "—");
+
+  // "Browser Session · Chrome on Windows" -> "Chrome on Windows"; older sessions have no device
+  const sessionDevice = (k) => k.device || String(k.name || "").split(" · ")[1] || "Unknown browser";
+
+  const sessionColumns = [
     {
-      title: "Label",
-      dataIndex: "name",
-      key: "name",
-      render: (name) => (
-        <span style={{ fontWeight: 600, color: "var(--text-primary)" }}>
-          {name || "API Key"}
-        </span>
+      title: "Browser",
+      key: "device",
+      render: (_, record) => (
+        <Space>
+          <LaptopOutlined />
+          <span style={{ fontWeight: 600 }}>{sessionDevice(record)}</span>
+          {record.current && <Tag color="blue">This browser</Tag>}
+        </Space>
       ),
     },
     {
-      title: "Token",
-      dataIndex: "key",
-      key: "key",
-      render: (key, record) => {
-        const displayKey = key || record.token || record.id || "";
-        return (
-          <Space>
-            <code className="settings-inline-code">
-              {displayKey ? `${String(displayKey).slice(0, 16)}...` : "—"}
-            </code>
-            {displayKey && (
-              <Tooltip title="Copy API key">
-                <Button
-                  type="text"
-                  icon={<CopyOutlined />}
-                  size="small"
-                  onClick={() => copyToClipboard(displayKey, "API Key")}
-                />
-              </Tooltip>
-            )}
-          </Space>
-        );
-      },
-    },
-    {
-      title: "Created",
+      title: "Signed in",
       dataIndex: "createdAt",
       key: "createdAt",
-      render: (date) => (date ? new Date(date).toLocaleDateString() : "Active"),
+      render: (d) => formatDateTime(d),
     },
     {
-      title: "Status",
-      dataIndex: "status",
-      key: "status",
-      render: () => <Tag color="green">Active</Tag>,
+      title: "Last active",
+      dataIndex: "lastUsedAt",
+      key: "lastUsedAt",
+      render: (d) => formatDateTime(d),
     },
     {
-      title: "Actions",
+      title: "Action",
       key: "actions",
+      align: "right",
       render: (_, record) => (
-        <Space>
-          <Button
-            size="small"
-            icon={<SyncOutlined />}
-            onClick={() => handleRotateApiKey(record.id, record.name)}
-          >
-            Rotate
+        <Popconfirm
+          title={record.current ? "Log out of this browser?" : "Log out this session?"}
+          description={record.current ? "You will go back to the sign-in page." : "That browser will have to sign in again."}
+          onConfirm={() => handleEndSession(record)}
+          okText="Log out"
+          cancelText="Cancel"
+          okButtonProps={{ danger: true }}
+        >
+          <Button size="small" danger icon={<LogoutOutlined />}>
+            Log out
           </Button>
-          <Popconfirm
-            title="Revoke this API key?"
-            description="Any client using this key will immediately lose access."
-            onConfirm={() => handleRevokeApiKey(record.id)}
-            okText="Revoke"
-            cancelText="Cancel"
-            okButtonProps={{ danger: true }}
-          >
-            <Button size="small" danger icon={<DeleteOutlined />}>
-              Revoke
-            </Button>
-          </Popconfirm>
-        </Space>
+        </Popconfirm>
       ),
     },
   ];
 
   const didColumns = [
     {
-      title: "Decentralized Identifier (DID)",
+      title: "Digital identity address",
       dataIndex: "did",
       key: "did",
       render: (did) => (
         <Space>
           <code className="settings-inline-code">{did}</code>
-          <Tooltip title="Copy DID">
+          <Tooltip title="Copy ID address">
             <Button
               type="text"
               icon={<CopyOutlined />}
               size="small"
-              onClick={() => copyToClipboard(did, "DID")}
+              onClick={() => copyToClipboard(did, "ID address")}
             />
           </Tooltip>
         </Space>
@@ -591,7 +568,7 @@ export const ProfilePage = () => {
       title: "Method",
       dataIndex: "method",
       key: "method",
-      render: (m) => <Tag color="purple">{m || "did:sov"}</Tag>,
+      render: (m) => <Tag>{m || "did:sov"}</Tag>,
     },
     {
       title: "Role",
@@ -691,15 +668,15 @@ export const ProfilePage = () => {
 
               {primaryDid && (
                 <div className="rail-did-box">
-                  <div className="rail-did-label">Primary DID</div>
+                  <div className="rail-did-label">Digital identity address</div>
                   <div className="rail-did-value">
                     <span>{primaryDid}</span>
-                    <Tooltip title="Copy Primary DID">
+                    <Tooltip title="Copy ID address">
                       <Button
                         type="text"
                         size="small"
                         icon={<CopyOutlined />}
-                        onClick={() => copyToClipboard(primaryDid, "Primary DID")}
+                        onClick={() => copyToClipboard(primaryDid, "ID address")}
                       />
                     </Tooltip>
                   </div>
@@ -708,7 +685,7 @@ export const ProfilePage = () => {
             </div>
 
             <nav className="rail-nav" aria-label="Profile settings sections">
-              {NAV_SECTIONS.map((item) => {
+              {navSections.map((item) => {
                 const isActive = activeSection === item.key;
                 return (
                   <button
@@ -730,8 +707,8 @@ export const ProfilePage = () => {
             {activeSection === "general" && (
               <section className="settings-section">
                 <div className="settings-section-head">
-                  <h2>General Information</h2>
-                  <p>Personal contact info and organization details shown across your portal.</p>
+                  <h2>General information</h2>
+                  <p>Your contact details and organization, as shown in the portal.</p>
                 </div>
 
                 <Form
@@ -781,10 +758,12 @@ export const ProfilePage = () => {
                         </Form.Item>
                       </Col>
                       <Col xs={24} md={12}>
-                        <Form.Item name="phone" label="Phone Number">
+                        <Form.Item name="phone" label="Phone Number" rules={[phoneFormRule]} validateTrigger="onBlur">
                           <Input
+                            type="tel"
+                            maxLength={25}
                             prefix={<PhoneOutlined className="input-prefix-muted" />}
-                            placeholder="Enter phone number"
+                            placeholder="+91 98765 43210"
                           />
                         </Form.Item>
                       </Col>
@@ -876,7 +855,7 @@ export const ProfilePage = () => {
                               <Form.Item name="CredentialIssuerDomain" label="Issuer Domain">
                                 <Select
                                   allowClear
-                                  placeholder="Select issuer domain"
+                                  placeholder="Choose the kind of documents you issue"
                                   options={ISSUER_DOMAIN_OPTIONS}
                                 />
                               </Form.Item>
@@ -944,8 +923,8 @@ export const ProfilePage = () => {
             {activeSection === "security" && (
               <section className="settings-section">
                 <div className="settings-section-head">
-                  <h2>Password &amp; Security</h2>
-                  <p>Update your password to keep your portal account protected.</p>
+                  <h2>Password and security</h2>
+                  <p>Change your password to keep your account safe.</p>
                 </div>
 
                 <div className="settings-narrow-box">
@@ -1040,47 +1019,88 @@ export const ProfilePage = () => {
               </section>
             )}
 
-            {activeSection === "apikeys" && (
+            {activeSection === "apikeys" && canUseApiKey && (
               <section className="settings-section">
                 <div className="settings-section-head">
-                  <h2>API Keys</h2>
-                  <p>Create and manage API tokens for automated services or integrations.</p>
+                  <h2>API key</h2>
+                  <p>
+                    Lets your own server call this portal&apos;s API as you. You can have one API key; to get a new
+                    one, delete the old key first.
+                  </p>
                 </div>
 
-                <Form
-                  form={formApiKey}
-                  layout="inline"
-                  onFinish={handleCreateApiKey}
-                  className="apikey-create-form"
-                >
-                  <Form.Item
-                    name="name"
-                    rules={[{ required: true, message: "Enter a label for the key" }]}
-                    style={{ flex: 1, minWidth: 240 }}
-                  >
-                    <Input
-                      placeholder="Key label (e.g. Backend Integration)"
-                      prefix={<KeyOutlined className="input-prefix-muted" />}
-                    />
-                  </Form.Item>
-                  <Form.Item>
-                    <Button
-                      type="primary"
-                      htmlType="submit"
-                      icon={<PlusOutlined />}
-                      loading={creatingKey}
+                {activeApiKey ? (
+                  <div className="did-spotlight-row">
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div className="did-spotlight-label">{activeApiKey.name || "API key"}</div>
+                      <code className="did-spotlight-code">
+                        {activeApiKey.keyPrefix ? `${activeApiKey.keyPrefix}…` : "Hidden"}
+                      </code>
+                      <div style={{ color: "var(--text-muted)", fontSize: 12, marginTop: 6 }}>
+                        Created {formatDateTime(activeApiKey.createdAt)} · Last used{" "}
+                        {activeApiKey.lastUsedAt ? formatDateTime(activeApiKey.lastUsedAt) : "never"}
+                        {activeApiKey.expiresAt ? ` · Expires ${formatDateTime(activeApiKey.expiresAt)}` : ""}
+                      </div>
+                    </div>
+                    <Popconfirm
+                      title="Delete this API key?"
+                      description="Any server using it stops working at once."
+                      onConfirm={() => handleRevokeApiKey(activeApiKey.id)}
+                      okText="Delete"
+                      cancelText="Cancel"
+                      okButtonProps={{ danger: true }}
                     >
-                      Create key
-                    </Button>
-                  </Form.Item>
-                </Form>
+                      <Button danger icon={<DeleteOutlined />}>
+                        Delete key
+                      </Button>
+                    </Popconfirm>
+                  </div>
+                ) : (
+                  <Form
+                    form={formApiKey}
+                    layout="inline"
+                    onFinish={handleCreateApiKey}
+                    className="apikey-create-form"
+                  >
+                    <Form.Item
+                      name="name"
+                      rules={[{ required: true, message: "Enter a label for the key" }]}
+                      style={{ flex: 1, minWidth: 240 }}
+                    >
+                      <Input
+                        placeholder="Key label (e.g. Backend Integration)"
+                        maxLength={80}
+                        prefix={<KeyOutlined className="input-prefix-muted" />}
+                      />
+                    </Form.Item>
+                    <Form.Item>
+                      <Button
+                        type="primary"
+                        htmlType="submit"
+                        icon={<PlusOutlined />}
+                        loading={creatingKey}
+                      >
+                        Create API key
+                      </Button>
+                    </Form.Item>
+                  </Form>
+                )}
+              </section>
+            )}
+
+            {activeSection === "sessions" && (
+              <section className="settings-section">
+                <div className="settings-section-head">
+                  <h2>Sessions</h2>
+                  <p>Browsers signed in to your account. Log out any you do not recognise.</p>
+                </div>
 
                 <Table
-                  columns={apiKeyColumns}
-                  dataSource={apiKeys}
-                  rowKey={(k) => k.id || k.key || k.name}
+                  columns={sessionColumns}
+                  dataSource={sessions}
+                  rowKey="id"
                   pagination={false}
-                  locale={{ emptyText: "No API keys created yet" }}
+                  locale={{ emptyText: "No other sessions" }}
                 />
               </section>
             )}
@@ -1088,8 +1108,8 @@ export const ProfilePage = () => {
             {activeSection === "dids" && (
               <section className="settings-section">
                 <div className="settings-section-head">
-                  <h2>Decentralized IDs (DIDs)</h2>
-                  <p>View and copy the decentralized identifiers associated with your account.</p>
+                  <h2>Digital identity addresses</h2>
+                  <p>The addresses other organizations use to recognise your account.</p>
                 </div>
 
                 <div className="did-spotlight-row">
@@ -1104,9 +1124,9 @@ export const ProfilePage = () => {
                     <Space wrap>
                       <Button
                         icon={<CopyOutlined />}
-                        onClick={() => copyToClipboard(primaryDid, "Primary DID")}
+                        onClick={() => copyToClipboard(primaryDid, "ID address")}
                       >
-                        Copy DID
+                        Copy
                       </Button>
                       <Button
                         type="primary"
@@ -1130,11 +1150,11 @@ export const ProfilePage = () => {
                               null,
                               2
                             ),
-                            "DID Document"
+                            "Technical record"
                           )
                         }
                       >
-                        Copy DID Document
+                        Copy technical record
                       </Button>
                     </Space>
                   )}
@@ -1151,57 +1171,44 @@ export const ProfilePage = () => {
                   }
                   rowKey={(d) => d.did}
                   pagination={false}
-                  locale={{ emptyText: "No DIDs available" }}
+                  locale={{ emptyText: "No ID addresses yet" }}
                 />
               </section>
             )}
 
-            {activeSection === "documents" && (
-              <section className="settings-section">
-                <div className="settings-section-head">
-                  <h2>Supporting Documents</h2>
-                  <p>Upload verification letters, accreditation certificates, or supporting files.</p>
-                </div>
-
-                <Upload.Dragger
-                  customRequest={handleDocumentUpload}
-                  disabled={uploadingDoc}
-                  showUploadList={false}
-                  accept=".pdf,.png,.jpg,.jpeg,.zip,.xml"
-                  className="settings-doc-dropzone"
-                >
-                  <p className="ant-upload-drag-icon" style={{ fontSize: 32, marginBottom: 8 }}>
-                    <FileDoneOutlined />
-                  </p>
-                  <p style={{ fontSize: 14, fontWeight: 600, color: "var(--text-primary)", margin: 0 }}>
-                    {uploadingDoc ? "Uploading document..." : "Click or drag a document here to upload"}
-                  </p>
-                  <p style={{ fontSize: 12, color: "var(--text-secondary)", margin: "4px 0 0 0" }}>
-                    PDF, PNG, JPG, XML, or ZIP up to 25 MB
-                  </p>
-                </Upload.Dragger>
-
-                {uploadedDocs.length > 0 && (
-                  <div className="uploaded-docs-list">
-                    {uploadedDocs.map((doc, idx) => (
-                      <div key={`${doc.name}-${idx}`} className="uploaded-doc-row">
-                        <Space>
-                          <FileDoneOutlined style={{ color: "var(--secondary-color)" }} />
-                          <div>
-                            <div className="uploaded-doc-name">{doc.name}</div>
-                            <div className="uploaded-doc-date">Uploaded {doc.uploadedAt}</div>
-                          </div>
-                        </Space>
-                        <Tag color="green">Uploaded</Tag>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </section>
-            )}
           </main>
         </div>
       </div>
+
+      <Modal
+        title={`Access key "${shownApiKey?.name || ""}"`}
+        open={!!shownApiKey}
+        closable={false}
+        maskClosable={false}
+        keyboard={false}
+        destroyOnHidden
+        footer={[
+          <Button key="copy" icon={<CopyOutlined />} onClick={() => copyToClipboard(shownApiKey?.key, "Access key")}>
+            Copy access key
+          </Button>,
+          <Button key="done" type="primary" onClick={() => setShownApiKey(null)}>
+            I've saved it
+          </Button>,
+        ]}
+      >
+        <Alert
+          type="warning"
+          showIcon
+          message="Copy this access key now. It will not be shown again."
+          description={
+            shownApiKey?.replaced
+              ? "The old key no longer works. Anyone with this key can act as your account through the API."
+              : "Anyone with this key can act as your account through the API. Keep it on your app's server."
+          }
+          style={{ marginBottom: 12 }}
+        />
+        <Input.TextArea value={shownApiKey?.key || ""} readOnly autoSize style={{ fontFamily: "var(--font-mono)" }} />
+      </Modal>
     </DashboardLayout>
   );
 };

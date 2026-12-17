@@ -1,4 +1,5 @@
 import { useEffect, useState, useRef } from "react";
+import { useSearchParams } from "react-router-dom";
 import { Input, Button, Avatar, Tag, Empty, message, Popconfirm } from "antd";
 import {
   SendOutlined,
@@ -6,6 +7,8 @@ import {
   SyncOutlined,
   DeleteOutlined,
   MessageOutlined,
+  MenuFoldOutlined,
+  MenuUnfoldOutlined,
 } from "@ant-design/icons";
 import { useDispatch, useSelector } from "react-redux";
 import DashboardLayout from "../../layouts/DashboardLayout/DashboardLayout";
@@ -17,6 +20,8 @@ import {
   selectActiveConnectionId,
   setActiveConnection,
   selectMessagingSending,
+  isOwnMessage,
+  messageTime,
 } from "../../store/slices/messagingSlice";
 import {
   fetchConnectionsList,
@@ -33,40 +38,67 @@ export const MessagesPage = () => {
 
   const [inputContent, setInputContent] = useState("");
   const messagesEndRef = useRef(null);
+  const isNarrow = () => typeof window !== "undefined" && window.matchMedia("(max-width: 767px)").matches;
+  // Conversation list: open beside the chat on wide screens, slides over it on phones
+  const [sidebarOpen, setSidebarOpen] = useState(() => !isNarrow());
+
+  const chooseConversation = (connId) => {
+    dispatch(setActiveConnection(connId));
+    if (isNarrow()) setSidebarOpen(false);
+  };
 
   useEffect(() => {
     dispatch(fetchConnectionsList());
     dispatch(fetchBasicMessages());
   }, [dispatch]);
 
+  // A notification link names the conversation to open (?connection=<id>).
+  const [searchParams, setSearchParams] = useSearchParams();
+  const linkedConnectionId = searchParams.get("connection");
+  useEffect(() => {
+    if (!linkedConnectionId || connections.length === 0) return;
+    // Only a conversation that is still in the list; a removed connection leaves the default.
+    if (connections.some((c) => (c.connection_id || c.id) === linkedConnectionId)) {
+      dispatch(setActiveConnection(linkedConnectionId));
+      if (isNarrow()) setSidebarOpen(false);
+    }
+    setSearchParams({}, { replace: true });
+  }, [linkedConnectionId, connections, dispatch, setSearchParams]);
+
   // Set default active connection if none selected
   useEffect(() => {
+    if (linkedConnectionId) return; // the linked conversation is chosen above
     if (!activeConnectionId && connections.length > 0) {
-      const firstActive = connections.find((c) => c.state === "active") || connections[0];
+      const firstActive = connections.find((c) => c.state === "active" && !c.is_endorser) || connections[0];
       const connId = firstActive.connection_id || firstActive.id;
       if (connId) {
         dispatch(setActiveConnection(connId));
       }
     }
-  }, [connections, activeConnectionId, dispatch]);
+  }, [connections, activeConnectionId, linkedConnectionId, dispatch]);
 
-  // Scroll to bottom when messages change
+  // Newest message at the bottom: jump there when a conversation opens, glide for new messages
+  const lastConversationRef = useRef(null);
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    const switched = lastConversationRef.current !== activeConnectionId;
+    lastConversationRef.current = activeConnectionId;
+    messagesEndRef.current?.scrollIntoView({ behavior: switched ? "auto" : "smooth", block: "end" });
   }, [messages, activeConnectionId]);
 
   const activeConnection = connections.find(
     (c) => (c.connection_id || c.id) === activeConnectionId
   );
 
-  const connectionMessages = messages.filter(
-    (m) => (m.connection_id || m.connectionId) === activeConnectionId
-  );
+  // Oldest first, so the newest message sits at the bottom next to the reply box
+  const connectionMessages = messages
+    .filter((m) => (m.connection_id || m.connectionId) === activeConnectionId)
+    .slice()
+    .sort((a, b) => messageTime(a) - messageTime(b));
 
   const handleSend = async () => {
     if (!inputContent.trim()) return;
     if (!activeConnectionId) {
-      message.warning("Select an active connection to message");
+      message.warning("Choose a connection to send a message to");
       return;
     }
 
@@ -79,7 +111,7 @@ export const MessagesPage = () => {
       ).unwrap();
       setInputContent("");
     } catch (err) {
-      message.error(err?.message || "Failed to send message");
+      message.error(err?.message || "Your message could not be sent");
     }
   };
 
@@ -94,10 +126,11 @@ export const MessagesPage = () => {
   };
 
   return (
-    <DashboardLayout>
-      <div className="messages-page-layout">
+    <DashboardLayout title="Messages">
+      <div className={`messages-page-layout ${sidebarOpen ? "sidebar-open" : "sidebar-closed"}`}>
         {/* Left: Connection List */}
-        <div className="messages-connections-sidebar">
+        <div className="messages-sidebar-backdrop" onClick={() => setSidebarOpen(false)} aria-hidden="true" />
+        <div className="messages-connections-sidebar" id="messages-conversations" aria-hidden={!sidebarOpen}>
           <div className="messages-sidebar-header">
             <span>Conversations</span>
             <Button
@@ -112,7 +145,7 @@ export const MessagesPage = () => {
             {connections.length === 0 ? (
               <Empty
                 image={Empty.PRESENTED_IMAGE_SIMPLE}
-                description="No connections found"
+                description="You have no connections yet"
                 style={{ marginTop: 40 }}
               />
             ) : (
@@ -124,12 +157,12 @@ export const MessagesPage = () => {
                   <div
                     key={connId}
                     className={`messages-connection-item ${isActive ? "active" : ""}`}
-                    onClick={() => dispatch(setActiveConnection(connId))}
+                    onClick={() => chooseConversation(connId)}
                   >
                     <Avatar
                       icon={<UserOutlined />}
                       style={{
-                        backgroundColor: isActive ? "#2563eb" : "#94a3b8",
+                        backgroundColor: isActive ? "var(--primary-color)" : "var(--text-muted)",
                       }}
                     />
                     <div className="messages-connection-info">
@@ -140,6 +173,12 @@ export const MessagesPage = () => {
                         <Tag color={isOnline ? "green" : "orange"}>
                           {c.state || "unknown"}
                         </Tag>
+                        {/* Same name on several connections (one per wallet install or QR scan):
+                            the date and the end of the ID tell them apart. */}
+                        <span style={{ fontSize: 11, color: "var(--text-muted)" }}>
+                          {c.created_at ? new Date(c.created_at).toLocaleDateString() : ""}
+                          {(c.their_did || connId) ? ` · …${String(c.their_did || connId).slice(-6)}` : ""}
+                        </span>
                       </div>
                     </div>
                   </div>
@@ -154,6 +193,15 @@ export const MessagesPage = () => {
           {activeConnection ? (
             <>
               <div className="messages-chat-header">
+                <Button
+                  type="text"
+                  className="messages-sidebar-toggle"
+                  icon={sidebarOpen ? <MenuFoldOutlined /> : <MenuUnfoldOutlined />}
+                  onClick={() => setSidebarOpen((o) => !o)}
+                  aria-expanded={sidebarOpen}
+                  aria-controls="messages-conversations"
+                  aria-label={sidebarOpen ? "Hide conversations" : "Show conversations"}
+                />
                 <div className="messages-chat-header-title">
                   {activeConnection.their_label ||
                     activeConnection.alias ||
@@ -168,15 +216,12 @@ export const MessagesPage = () => {
                 {connectionMessages.length === 0 ? (
                   <Empty
                     image={Empty.PRESENTED_IMAGE_SIMPLE}
-                    description="No messages yet in this conversation. Say hello!"
+                    description="No messages yet"
                     style={{ margin: "auto" }}
                   />
                 ) : (
                   connectionMessages.map((msg) => {
-                    const isOutgoing =
-                      msg.direction === "outgoing" ||
-                      msg.state === "sent" ||
-                      msg.sender === "me";
+                    const isOutgoing = isOwnMessage(msg);
                     const msgId = msg.id || msg.message_id;
 
                     return (
@@ -205,7 +250,7 @@ export const MessagesPage = () => {
                           <Popconfirm
                             title="Delete this message?"
                             onConfirm={() => handleDeleteMessage(msgId)}
-                            okText="Yes"
+                            okText="Delete"
                             cancelText="No"
                           >
                             <Button
@@ -228,7 +273,7 @@ export const MessagesPage = () => {
                 <Input.TextArea
                   value={inputContent}
                   onChange={(e) => setInputContent(e.target.value)}
-                  placeholder="Type a DIDComm message..."
+                  placeholder="Type a message"
                   autoSize={{ minRows: 1, maxRows: 3 }}
                   onPressEnter={(e) => {
                     if (!e.shiftKey) {
@@ -249,9 +294,20 @@ export const MessagesPage = () => {
             </>
           ) : (
             <div className="messages-empty-chat">
+              {!sidebarOpen && (
+                <Button
+                  className="messages-sidebar-toggle messages-sidebar-toggle-floating"
+                  icon={<MenuUnfoldOutlined />}
+                  onClick={() => setSidebarOpen(true)}
+                  aria-expanded={false}
+                  aria-controls="messages-conversations"
+                >
+                  Conversations
+                </Button>
+              )}
               <Empty
-                icon={<MessageOutlined style={{ fontSize: 48, color: "#94a3b8" }} />}
-                description="Select a connection from the left to start messaging"
+                icon={<MessageOutlined style={{ fontSize: 48, color: "var(--text-muted)" }} />}
+                description="Choose a connection on the left to see your messages"
               />
             </div>
           )}

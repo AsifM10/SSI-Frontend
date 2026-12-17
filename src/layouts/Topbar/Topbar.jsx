@@ -6,11 +6,9 @@ import { Avatar } from "antd";
 import {
   UserOutlined,
   LogoutOutlined,
-  SafetyCertificateOutlined,
   MoonOutlined,
   SunOutlined,
   DownOutlined,
-  SearchOutlined,
   LockOutlined,
   MenuOutlined,
 } from "@ant-design/icons";
@@ -18,6 +16,7 @@ import { useTheme } from "../../context/ThemeContext";
 import ChangePasswordModal from "../../components/modals/ChangePasswordModal/ChangePasswordModal";
 import NotificationBell from "../../components/NotificationBell/NotificationBell";
 import "./Topbar.css";
+import { roleLabel, PORTAL_NAMES } from "../../copy/terms";
 
 const Topbar = ({ title, role, actions, breadcrumb, onOpenMobileMenu }) => {
   const navigate = useNavigate();
@@ -26,15 +25,10 @@ const Topbar = ({ title, role, actions, breadcrumb, onOpenMobileMenu }) => {
 
   const [profileOpen, setProfileOpen] = useState(false);
   const [profilePos, setProfilePos] = useState({ top: 0, right: 0 });
-  const [notifOpen, setNotifOpen] = useState(false);
-  const [notifPos, setNotifPos] = useState({ top: 0, right: 0 });
-  const [searchQuery, setSearchQuery] = useState("");
   const [changePasswordOpen, setChangePasswordOpen] = useState(false);
 
   const profileBtnRef = useRef(null);
-  const notifBtnRef = useRef(null);
   const profileDropdownRef = useRef(null);
-  const notifDropdownRef = useRef(null);
 
   // Position calculation
   const updateProfilePos = () => {
@@ -47,20 +41,9 @@ const Topbar = ({ title, role, actions, breadcrumb, onOpenMobileMenu }) => {
     }
   };
 
-  const updateNotifPos = () => {
-    if (notifBtnRef.current) {
-      const rect = notifBtnRef.current.getBoundingClientRect();
-      setNotifPos({
-        top: rect.bottom + 8,
-        right: Math.max(16, window.innerWidth - rect.right),
-      });
-    }
-  };
-
   const toggleProfile = () => {
     if (!profileOpen) {
       updateProfilePos();
-      setNotifOpen(false);
     }
     setProfileOpen((prev) => !prev);
   };
@@ -76,26 +59,16 @@ const Topbar = ({ title, role, actions, breadcrumb, onOpenMobileMenu }) => {
           setProfileOpen(false);
         }
       }
-
-      // Check notification dropdown
-      if (notifOpen) {
-        const isClickOnNotifBtn = notifBtnRef.current && notifBtnRef.current.contains(e.target);
-        const isClickInsideNotif = notifDropdownRef.current && notifDropdownRef.current.contains(e.target);
-        if (!isClickOnNotifBtn && !isClickInsideNotif) {
-          setNotifOpen(false);
-        }
-      }
     };
 
     document.addEventListener("mousedown", handleClickOutside);
     return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, [profileOpen, notifOpen]);
+  }, [profileOpen]);
 
   // Keep dropdown aligned on resize/scroll
   useEffect(() => {
     const handleReposition = () => {
       if (profileOpen) updateProfilePos();
-      if (notifOpen) updateNotifPos();
     };
 
     window.addEventListener("resize", handleReposition);
@@ -104,7 +77,7 @@ const Topbar = ({ title, role, actions, breadcrumb, onOpenMobileMenu }) => {
       window.removeEventListener("resize", handleReposition);
       window.removeEventListener("scroll", handleReposition, true);
     };
-  }, [profileOpen, notifOpen]);
+  }, [profileOpen]);
 
   const handleLogout = () => {
     setProfileOpen(false);
@@ -115,11 +88,15 @@ const Topbar = ({ title, role, actions, breadcrumb, onOpenMobileMenu }) => {
   const effectiveRole = role || user?.role || "issuer";
   const displayUsername = user?.username ? user.username.split("@")[0] : "Admin";
 
-  const notifications = [
-    { id: 1, title: "Ledger Synced", desc: "Block #148,290 verified on CDAC-SSI Ledger (9000)", time: "1 min ago" },
-    { id: 2, title: "Peer Handshake", desc: "Holder did:example:holder1 connection active", time: "12 mins ago" },
-    { id: 3, title: "Audit Check", desc: "Ed25519 cryptographic key verified", time: "1 hr ago" },
-  ];
+  // Organizations see their own name where the generic portal name was
+  // ("Northfield Registrar • Connections", not "Issuing organization • Connections").
+  const orgName = String(user?.organization || "").trim();
+  const portal = PORTAL_NAMES[String(effectiveRole).toLowerCase()];
+  const showsOrg = orgName && portal && ["issuer", "verifier"].includes(String(effectiveRole).toLowerCase());
+  const displayTitle =
+    showsOrg && typeof title === "string" && (title === portal || title.startsWith(`${portal} • `))
+      ? orgName + title.slice(portal.length)
+      : title;
 
   return (
     <div className="topbar">
@@ -136,24 +113,9 @@ const Topbar = ({ title, role, actions, breadcrumb, onOpenMobileMenu }) => {
             <MenuOutlined />
           </button>
         )}
-        <span className="topbar-title-accent" />
         <div className="topbar-title-text">
           {breadcrumb && <div className="topbar-breadcrumb">{breadcrumb}</div>}
-          <h1 title={title}>{title}</h1>
-        </div>
-      </div>
-
-      {/* Global Search Bar */}
-      <div className="topbar-search-container">
-        <div className="topbar-search">
-          <SearchOutlined className="search-icon" />
-          <input
-            type="text"
-            placeholder="Search credentials, schemas, DIDs..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-          />
-          <span className="search-shortcut">⌘K</span>
+          <h1 title={showsOrg ? `${displayTitle} (${roleLabel(effectiveRole)})` : displayTitle}>{displayTitle}</h1>
         </div>
       </div>
 
@@ -161,30 +123,15 @@ const Topbar = ({ title, role, actions, breadcrumb, onOpenMobileMenu }) => {
       <div className="topbar-actions">
         {actions && <div className="topbar-custom-actions">{actions}</div>}
 
-        {/* Live Network Node Status Badge */}
-        <a
-          href="http://10.210.13.22:9000/"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="topbar-node-badge"
-          title="CDAC-SSI Ledger (http://10.210.13.22:9000/) - Synced"
-          style={{ textDecoration: "none" }}
-        >
-          <span className="node-pulse-dot" />
-          <span className="node-label">CDAC-SSI Ledger: Synced</span>
-        </a>
-
         {/* Dynamic Role Badge */}
-        <span className="tag tag-primary topbar-role-tag">
-          <SafetyCertificateOutlined />
-          {effectiveRole}
-        </span>
+        <span className="topbar-role-tag">{roleLabel(effectiveRole)}</span>
 
         {/* Theme Toggle Button */}
         <button
           className="topbar-icon-btn"
           onClick={toggleTheme}
-          title={dark ? "Switch to Light Mode" : "Switch to Dark Mode"}
+          title={dark ? "Switch to light mode" : "Switch to dark mode"}
+          aria-label={dark ? "Switch to light mode" : "Switch to dark mode"}
         >
           {dark ? <SunOutlined /> : <MoonOutlined />}
         </button>
@@ -198,62 +145,23 @@ const Topbar = ({ title, role, actions, breadcrumb, onOpenMobileMenu }) => {
             className="topbar-profile-btn"
             onClick={toggleProfile}
             type="button"
+            aria-haspopup="menu"
+            aria-expanded={profileOpen}
           >
-            <Avatar
-              size={34}
-              icon={<UserOutlined />}
-              style={{
-                background: "var(--gradient-primary)",
-                color: "#FFFFFF",
-                boxShadow: "0 2px 8px rgba(79, 70, 229, 0.3)",
-              }}
-            />
+            <Avatar size={28} icon={<UserOutlined />} className="topbar-avatar" />
             <span className="topbar-profile-name">{displayUsername}</span>
             <DownOutlined className="topbar-arrow" style={{ fontSize: 10 }} />
           </button>
         </div>
       </div>
 
-      {/* Notifications Popover rendered via React Portal directly into body */}
-      {notifOpen &&
-        createPortal(
-          <div
-            ref={notifDropdownRef}
-            className="topbar-dropdown topbar-dropdown--notif animate-in"
-            style={{
-              position: "fixed",
-              top: notifPos.top,
-              right: notifPos.right,
-              zIndex: 999999,
-            }}
-          >
-            <div className="dropdown-header">
-              <strong>System Alerts</strong>
-              <span className="tag tag-cyan" style={{ fontSize: 10, padding: "2px 8px" }}>
-                Live
-              </span>
-            </div>
-            <div className="notif-list">
-              {notifications.map((n) => (
-                <div key={n.id} className="notif-item">
-                  <div className="notif-item-header">
-                    <span className="notif-title">{n.title}</span>
-                    <span className="notif-time">{n.time}</span>
-                  </div>
-                  <p className="notif-desc">{n.desc}</p>
-                </div>
-              ))}
-            </div>
-          </div>,
-          document.body
-        )}
-
       {/* Profile Popover rendered via React Portal directly into body */}
       {profileOpen &&
         createPortal(
           <div
             ref={profileDropdownRef}
-            className="topbar-dropdown topbar-dropdown--profile animate-in"
+            className="topbar-dropdown topbar-dropdown--profile"
+            role="menu"
             style={{
               position: "fixed",
               top: profilePos.top,
@@ -262,15 +170,11 @@ const Topbar = ({ title, role, actions, breadcrumb, onOpenMobileMenu }) => {
             }}
           >
             <div className="topbar-profile-head">
-              <Avatar
-                size={40}
-                icon={<UserOutlined />}
-                style={{ background: "var(--gradient-primary)", color: "#FFFFFF" }}
-              />
+              <Avatar size={36} icon={<UserOutlined />} className="topbar-avatar" />
               <div>
                 <div className="profile-name-lg">{user?.username || "Admin"}</div>
                 <div className="profile-role-sub">
-                  Current Role: <strong>{user?.role || effectiveRole}</strong>
+                  Account type: <strong>{roleLabel(user?.role || effectiveRole)}</strong>
                 </div>
               </div>
             </div>

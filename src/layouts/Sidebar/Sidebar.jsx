@@ -5,8 +5,7 @@ import {
   ApiOutlined,
   ClockCircleOutlined,
   SettingOutlined,
-  InfoOutlined,
-  SafetyCertificateOutlined,
+  FileSearchOutlined,
   AuditOutlined,
   WalletOutlined,
   BankOutlined,
@@ -14,10 +13,14 @@ import {
   CompassOutlined,
   BellOutlined,
   UserOutlined,
+  AppstoreAddOutlined,
+  QrcodeOutlined,
 } from "@ant-design/icons";
 import { NavLink } from "react-router-dom";
 import { useAuth } from "../../context/AuthContext";
+import cdacLogo from "../../assets/cdac-logo.png";
 import "./Sidebar.css";
+import { roleLabel } from "../../copy/terms";
 
 const Sidebar = ({ collapsed, role, onNavClick }) => {
   const { user } = useAuth();
@@ -38,23 +41,23 @@ const Sidebar = ({ collapsed, role, onNavClick }) => {
       ],
     });
     navigationSections.push({
-      title: "Credentials & Issuance",
+      title: "Documents",
       items: [
-        { key: "issuer-schemas", path: "/issuer-schemas", icon: ApiOutlined, label: "Schemas" },
+        { key: "issuer-schemas", path: "/issuer-schemas", icon: ApiOutlined, label: "Document templates" },
         { key: "issuer-connections", path: "/issuer-connections", icon: UsergroupAddOutlined, label: "Connections" },
-        { key: "issuer-issuance", path: "/issuer-issuance", icon: ClockCircleOutlined, label: "Issuance History" },
+        { key: "issuer-issuance", path: "/issuer-issuance", icon: ClockCircleOutlined, label: "Issued documents" },
       ],
     });
   }
 
   if (isHolder) {
     navigationSections.push({
-      title: "Digital Wallet",
+      title: "My Digital ID",
       items: [
         { key: "holder-dashboard", path: "/holder-dashboard", icon: HomeOutlined, label: "Overview" },
-        { key: "holder-credentials", path: "/holder-credentials", icon: WalletOutlined, label: "My Credentials" },
-        { key: "holder-offers", path: "/holder-offers", icon: ApiOutlined, label: "Credential Offers" },
-        { key: "holder-proof-requests", path: "/holder-proof-requests", icon: EyeOutlined, label: "Proof Requests" },
+        { key: "holder-credentials", path: "/holder-credentials", icon: WalletOutlined, label: "My documents" },
+        { key: "holder-offers", path: "/holder-offers", icon: ApiOutlined, label: "Documents offered to me" },
+        { key: "holder-proof-requests", path: "/holder-proof-requests", icon: EyeOutlined, label: "Verification requests" },
         { key: "holder-connections", path: "/holder-connections", icon: UsergroupAddOutlined, label: "Connections" },
       ],
     });
@@ -68,11 +71,13 @@ const Sidebar = ({ collapsed, role, onNavClick }) => {
       ],
     });
     navigationSections.push({
-      title: "Proofs & Verification",
+      title: "Verification",
       items: [
-        { key: "verifier-proof-requests", path: "/verifier-proof-requests", icon: EyeOutlined, label: "Proof Requests" },
-        { key: "verifier-history", path: "/verifier-history", icon: AuditOutlined, label: "Verification History" },
-        { key: "verifier-connections", path: "/verifier-connections", icon: UsergroupAddOutlined, label: "Holder Connections" },
+        { key: "verifier-proof-requests", path: "/verifier-proof-requests", icon: EyeOutlined, label: "Verification requests" },
+        { key: "verifier-qr-codes", path: "/verifier-qr-codes", icon: QrcodeOutlined, label: "QR codes" },
+        { key: "verifier-history", path: "/verifier-history", icon: AuditOutlined, label: "Verification history" },
+        { key: "verifier-connections", path: "/verifier-connections", icon: UsergroupAddOutlined, label: "Connected people" },
+        { key: "verifier-plugins", path: "/verifier-plugins", icon: AppstoreAddOutlined, label: "Add-ons" },
       ],
     });
   }
@@ -85,17 +90,17 @@ const Sidebar = ({ collapsed, role, onNavClick }) => {
       ],
     });
     navigationSections.push({
-      title: "Governance",
+      title: "Management",
       items: [
-        { key: "admin-requests", path: "/admin-requests", icon: BankOutlined, label: "Organization Requests" },
-        { key: "admin-users", path: "/admin-users", icon: UsergroupAddOutlined, label: "User Accounts" },
+        { key: "admin-requests", path: "/admin-requests", icon: BankOutlined, label: "Organization requests" },
+        { key: "admin-users", path: "/admin-users", icon: UsergroupAddOutlined, label: "User accounts" },
       ],
     });
     navigationSections.push({
-      title: "Infrastructure & Auditing",
+      title: "System",
       items: [
-        { key: "admin-system", path: "/admin-system", icon: SettingOutlined, label: "Infrastructure" },
-        { key: "admin-audit", path: "/admin-audit", icon: InfoOutlined, label: "Audit Logs" },
+        { key: "admin-system", path: "/admin-system", icon: SettingOutlined, label: "System health" },
+        { key: "admin-audit", path: "/admin-audit", icon: FileSearchOutlined, label: "Activity log" },
       ],
     });
   }
@@ -103,15 +108,16 @@ const Sidebar = ({ collapsed, role, onNavClick }) => {
   // Shared Communication & Ecosystem Navigation
   const ecosystemItems = [
     { key: "messages", path: "/messages", icon: MessageOutlined, label: "Messages" },
-    ...(isHolder || isVerifier
-      ? [{ key: "directory", path: "/directory", icon: CompassOutlined, label: "Issuer Directory" }]
+    // Only individuals look for organizations to get documents from; verifiers only check them
+    ...(isHolder
+      ? [{ key: "directory", path: "/directory", icon: CompassOutlined, label: "Issuing organizations" }]
       : []),
     { key: "notifications", path: "/notifications", icon: BellOutlined, label: "Notifications" },
-    { key: "profile", path: "/profile", icon: UserOutlined, label: "My Profile" },
+    { key: "profile", path: "/profile", icon: UserOutlined, label: "My profile" },
   ];
 
   navigationSections.push({
-    title: "Ecosystem & Comms",
+    title: "General",
     items: ecosystemItems,
   });
 
@@ -121,14 +127,12 @@ const Sidebar = ({ collapsed, role, onNavClick }) => {
         {/* Brand Logo Header */}
         <div className="sidebar-logo">
           <div className="logo-icon">
-            <SafetyCertificateOutlined style={{ fontSize: 22, color: "#FFFFFF" }} />
+            <img src={cdacLogo} alt="C-DAC" />
           </div>
           {!collapsed && (
             <div>
-              <div className="sidebar-brand-title">
-                SSI <span>Portal</span>
-              </div>
-              <p className="sidebar-brand-subtitle">CDAC Framework</p>
+              <div className="sidebar-brand-title">SSI Platform</div>
+              <p className="sidebar-brand-subtitle">C-DAC Mumbai</p>
             </div>
           )}
         </div>
@@ -159,18 +163,8 @@ const Sidebar = ({ collapsed, role, onNavClick }) => {
         </div>
       </div>
 
-      {/* Bottom Node Status */}
-      <div className="sidebar-footer">
-        {!collapsed ? (
-          <div className="sidebar-node-status">
-            <span className="node-ping-dot" />
-            <span className="node-status-text">Ledger Node: Active</span>
-          </div>
-        ) : (
-          <div className="sidebar-node-status" style={{ justifyContent: "center" }} title="Ledger Node: Active">
-            <span className="node-ping-dot" />
-          </div>
-        )}
+      <div className="sidebar-footer" title={user?.username || ""}>
+        Signed in as {roleLabel(currentRole)}
       </div>
     </aside>
   );

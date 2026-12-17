@@ -111,3 +111,18 @@
 .floating-node.is-active {
   filter: drop-shadow(0 10px 20px rgba(37, 99, 235, 0.35));
 }
+
+/* Labels and node outlines follow the theme tokens (CSS beats SVG attributes) */
+.trust-diagram-svg .floating-node text { fill: var(--ink); }
+.trust-diagram-svg .floating-node.is-active text { fill: var(--accent); }
+[data-theme="dark"] .trust-diagram-svg .floating-node > g { stroke: var(--ink-2); }
+[data-theme="dark"] .trust-diagram-svg .floating-node.is-active > g { stroke: var(--accent); }
+
+/* Calm, still diagram: no looping float or pulse */
+.trust-diagram-svg .floating-node,
+.trust-diagram-svg .center-shield-glow,
+.trust-diagram-svg .pulse-dot { animation: none !important; }
+
+[data-theme="dark"] .trust-diagram-svg [fill="url(#hexGrad)"] { fill: var(--surface-muted); stroke: var(--line-strong); }
+[data-theme="dark"] .trust-diagram-svg [fill="url(#hexGradActive)"] { fill: var(--accent-soft); }
+[data-theme="dark"] .trust-diagram-svg [fill="url(#pedestalGrad)"], [data-theme="dark"] .trust-diagram-svg ellipse { fill: var(--surface-muted); }

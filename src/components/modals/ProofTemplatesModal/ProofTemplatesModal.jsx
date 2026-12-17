@@ -14,6 +14,7 @@ import {
   Spin,
   Alert,
   Switch,
+  InputNumber,
 } from "antd";
 import {
   FileProtectOutlined,
@@ -21,13 +22,36 @@ import {
   DeleteOutlined,
   SendOutlined,
   SyncOutlined,
+  MinusCircleOutlined,
 } from "@ant-design/icons";
 import { verifierApi } from "../../../services/api/index.js";
+import { describeApiError } from "../../../utils/apiErrors";
 import "./ProofTemplatesModal.css";
 
 const { Option } = Select;
 
-export const ProofTemplatesModal = ({ open, visible, onClose, connections = [], onRequestSent }) => {
+const PREDICATE_TYPES = [
+  { value: ">=", label: "at least" },
+  { value: ">", label: "more than" },
+  { value: "<=", label: "at most" },
+  { value: "<", label: "less than" },
+];
+
+const ANY_ISSUER = "__any__";
+
+const attrName = (a) => (typeof a === "string" ? a : a?.name || (Array.isArray(a?.names) ? a.names.join(" + ") : ""));
+
+const schemaLabel = (s) => `${s.schemaName} ${s.version ? `v${s.version}` : ""}`.trim();
+
+export const ProofTemplatesModal = ({
+  open,
+  visible,
+  onClose,
+  connections = [],
+  onRequestSent,
+  catalogSchemas = [],
+  catalogLoading = false,
+}) => {
   const isControlledOpen = Boolean(open ?? visible);
   const [internalOpen, setInternalOpen] = useState(false);
   const [form] = Form.useForm();
@@ -43,6 +67,29 @@ export const ProofTemplatesModal = ({ open, visible, onClose, connections = [], 
   const [dispatching, setDispatching] = useState(false);
   const [forceOverride, setForceOverride] = useState(false);
   const [inFlightConflict, setInFlightConflict] = useState(null);
+
+  // New template form
+  const schemaId = Form.useWatch("schemaId", form);
+  const allowUnrestricted = Form.useWatch("allowUnrestricted", form);
+  const chosenAttrs = Form.useWatch("attributes", form) || [];
+
+  // One entry per document type; the catalog lists a document type once per issuer
+  const documentTypes = [];
+  const seenSchemas = new Set();
+  catalogSchemas.forEach((s) => {
+    if (!s.schemaId || seenSchemas.has(s.schemaId)) return;
+    seenSchemas.add(s.schemaId);
+    documentTypes.push(s);
+  });
+  const schemaEntries = catalogSchemas.filter((s) => s.schemaId === schemaId);
+  const schemaAttributes = [...new Set(schemaEntries.flatMap((s) => s.attributes || []))];
+  const issuerOptions = schemaEntries.flatMap((s) =>
+    (s.credentialDefinitions || []).map((cd) => ({
+      value: cd.credDefId,
+      label: `${s.issuerName || "Issuing organization"}${cd.tag ? ` (${cd.tag})` : ""}`,
+    }))
+  );
+  const schemaNameById = new Map(catalogSchemas.map((s) => [s.schemaId, schemaLabel(s)]));
 
   useEffect(() => {
     setInternalOpen(isControlledOpen);
@@ -72,29 +119,8 @@ export const ProofTemplatesModal = ({ open, visible, onClose, connections = [], 
       const list = res?.data?.results || res?.data?.templates || res?.data || [];
       setTemplates(Array.isArray(list) ? list : []);
     } catch (err) {
-      console.warn("Could not fetch proof templates:", err);
-      // Fallback default templates
-      setTemplates([
-        {
-          id: "tpl-age-verification",
-          name: "Adult Age Verification (>18)",
-          description: "Zero-knowledge proof verifying holder is over 18 without revealing exact DOB.",
-          attributes: ["fullName", "nationality"],
-          predicates: [{ name: "age", p_type: ">=", p_value: 18 }],
-        },
-        {
-          id: "tpl-employment",
-          name: "Employment Credential Verification",
-          description: "Verifies active employment, department, and employee designation.",
-          attributes: ["employeeId", "organization", "department", "designation"],
-        },
-        {
-          id: "tpl-education",
-          name: "Academic Degree Verification",
-          description: "Verifies university degree qualification, graduation year, and GPA.",
-          attributes: ["studentName", "degree", "university", "graduationYear"],
-        },
-      ]);
+      setTemplates([]);
+      message.error(describeApiError(err, "Your request templates could not be loaded"));
     } finally {
       setLoading(false);
     }
@@ -107,25 +133,42 @@ export const ProofTemplatesModal = ({ open, visible, onClose, connections = [], 
   }, [isControlledOpen]);
 
   const handleCreate = async (values) => {
+    const attributes = values.attributes || [];
+    const predicates = (values.predicates || [])
+      .filter((p) => p && p.name && p.p_value !== undefined && p.p_value !== null)
+      .map((p) => ({ name: p.name, p_type: p.p_type || ">=", p_value: Number(p.p_value) }));
+
+    if (attributes.length === 0 && predicates.length === 0) {
+      message.warning("Add at least one detail to ask for, or one check");
+      return;
+    }
+    const clash = predicates.find((p) => attributes.includes(p.name));
+    if (clash) {
+      message.warning(`"${clash.name}" is both shown and checked. Ask for it one way only.`);
+      return;
+    }
+
+    const payload = {
+      name: values.name.trim(),
+      description: values.description || "",
+      requestedAttributes: attributes,
+      predicates,
+      allowUnrestricted: Boolean(values.allowUnrestricted),
+      manualReview: values.manualReview !== false,
+      ...(values.schemaId ? { schemaId: values.schemaId } : {}),
+      ...(values.issuer && values.issuer !== ANY_ISSUER ? { credDefId: values.issuer } : {}),
+      ...(values.comment ? { comment: values.comment } : {}),
+    };
+
     setCreating(true);
     try {
-      const attrs = values.attributes
-        ? values.attributes.split(",").map((a) => a.trim()).filter(Boolean)
-        : [];
-
-      const payload = {
-        name: values.name,
-        description: values.description || "",
-        attributes: attrs,
-      };
-
       await verifierApi.createProofTemplate(payload);
-      message.success("Proof template created successfully!");
+      message.success("Template saved");
       form.resetFields();
       setActiveTab("list");
       fetchTemplates();
     } catch (err) {
-      message.error(err?.message || "Failed to create proof template");
+      message.error(describeApiError(err, "The template could not be saved"));
     } finally {
       setCreating(false);
     }
@@ -134,16 +177,17 @@ export const ProofTemplatesModal = ({ open, visible, onClose, connections = [], 
   const handleDelete = async (id) => {
     try {
       await verifierApi.deleteProofTemplate(id);
-      message.success("Proof template deleted");
+      message.success("Template deleted");
       fetchTemplates();
     } catch (err) {
-      message.error(err?.message || "Failed to delete proof template");
+      message.error(err?.message || "The template could not be deleted");
     }
   };
 
   const openDispatch = (template) => {
     setSelectedTemplateForDispatch(template);
-    setSelectedConnectionId(connections[0]?.connection_id || connections[0]?.id || "");
+    const first = connections.find((c) => !c.is_endorser);
+    setSelectedConnectionId(first?.connection_id || first?.id || "");
     setForceOverride(false);
     setInFlightConflict(null);
     setDispatchModalVisible(true);
@@ -165,7 +209,7 @@ export const ProofTemplatesModal = ({ open, visible, onClose, connections = [], 
 
   const handleDispatch = async (overrideForce = forceOverride) => {
     if (!selectedConnectionId) {
-      message.warning("Please select a holder connection");
+      message.warning("Choose a person");
       return;
     }
 
@@ -180,13 +224,13 @@ export const ProofTemplatesModal = ({ open, visible, onClose, connections = [], 
       );
       if (res?.success === false && isInFlightConflict(res) && !useForce) {
         setInFlightConflict({ message: res?.message, data: res?.data, note: res?.note });
-        message.warning("A proof request is already pending on this connection.");
+        message.warning("This person already has a request waiting.");
         return;
       }
       message.success(
         useForce
-          ? "Proof request force-dispatched to holder successfully!"
-          : "Proof request dispatched to holder successfully!"
+          ? "Verification request sent. The earlier request was replaced."
+          : "Verification request sent"
       );
       setDispatchModalVisible(false);
       setForceOverride(false);
@@ -201,9 +245,9 @@ export const ProofTemplatesModal = ({ open, visible, onClose, connections = [], 
           data: errData?.data || err?.data,
           note: errData?.note || err?.note,
         });
-        message.warning("A proof request is already pending on this connection.");
+        message.warning("This person already has a request waiting.");
       } else {
-        message.error(errData?.message || err?.message || "Failed to dispatch proof request from template");
+        message.error(errData?.message || err?.message || "The verification request could not be sent");
       }
     } finally {
       setDispatching(false);
@@ -218,8 +262,8 @@ export const ProofTemplatesModal = ({ open, visible, onClose, connections = [], 
         className="proof-templates-modal"
         title={
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <FileProtectOutlined style={{ color: "#2563eb" }} />
-            <span>Proof Verification Templates (Reusable Blueprint Catalog)</span>
+            <FileProtectOutlined style={{ color: "var(--primary-color)" }} />
+            <span>Request templates</span>
           </div>
         }
         open={modalOpen}
@@ -242,8 +286,8 @@ export const ProofTemplatesModal = ({ open, visible, onClose, connections = [], 
         ]}
       >
         <Alert
-          message="AnonCreds Present-Proof 2.0 Templates"
-          description="Create and reuse standard proof requests across multiple holders. Disclosing only required claims and zero-knowledge predicates."
+          message="Save requests you send often"
+          description="A template lists the details to ask for, so you can send the same request to many people."
           type="info"
           showIcon
           style={{ marginBottom: 16 }}
@@ -255,7 +299,7 @@ export const ProofTemplatesModal = ({ open, visible, onClose, connections = [], 
           items={[
             {
               key: "list",
-              label: `Saved Templates (${templates.length})`,
+              label: `Saved templates (${templates.length})`,
               children: (
                 <div>
                   <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 12 }}>
@@ -269,7 +313,7 @@ export const ProofTemplatesModal = ({ open, visible, onClose, connections = [], 
                       <Spin />
                     </div>
                   ) : templates.length === 0 ? (
-                    <Empty description="No proof templates saved yet. Create your first blueprint!" />
+                    <Empty description="No templates saved yet" />
                   ) : (
                     templates.map((tpl) => (
                       <div key={tpl.id} className="template-card-item">
@@ -282,7 +326,7 @@ export const ProofTemplatesModal = ({ open, visible, onClose, connections = [], 
                               icon={<SendOutlined />}
                               onClick={() => openDispatch(tpl)}
                             >
-                              Request Proof
+                              Send request
                             </Button>
                             <Popconfirm
                               title="Delete this template?"
@@ -298,14 +342,27 @@ export const ProofTemplatesModal = ({ open, visible, onClose, connections = [], 
                         <div className="template-card-desc">{tpl.description}</div>
 
                         <div className="template-attributes-list">
-                          {(tpl.attributes || []).map((attr, idx) => (
+                          <div className="template-card-source">
+                            {tpl.manualReview ? "You check and verify each answer" : "Answers are verified automatically"}
+                          </div>
+                          {(tpl.schemaId || tpl.allowUnrestricted) && (
+                            <div className="template-card-source">
+                              {tpl.schemaId
+                                ? `From: ${schemaNameById.get(tpl.schemaId) || tpl.schemaId.split(":")[2] || "document"}${
+                                    tpl.credDefId ? ", one issuer only" : ", any issuer"
+                                  }`
+                                : "From: any document"}
+                            </div>
+                          )}
+                          {(tpl.requestedAttributes || tpl.attributes || []).map((attr, idx) => (
                             <Tag key={idx} color="blue">
-                              {attr}
+                              {attrName(attr)}
                             </Tag>
                           ))}
-                          {(tpl.predicates || []).map((pred, idx) => (
-                            <Tag key={`pred-${idx}`} color="purple">
-                              ZK: {pred.name} {pred.p_type} {pred.p_value}
+                          {(Array.isArray(tpl.predicates) ? tpl.predicates : []).map((pred, idx) => (
+                            <Tag key={`pred-${idx}`}>
+                              Check: {pred.name} {PREDICATE_TYPES.find((t) => t.value === pred.p_type)?.label || pred.p_type}{" "}
+                              {pred.p_value}
                             </Tag>
                           ))}
                         </div>
@@ -317,32 +374,136 @@ export const ProofTemplatesModal = ({ open, visible, onClose, connections = [], 
             },
             {
               key: "create",
-              label: "Create New Template",
+              label: "New template",
               children: (
                 <Form form={form} layout="vertical" onFinish={handleCreate} style={{ marginTop: 12 }}>
                   <Form.Item
                     name="name"
-                    label="Template Name"
-                    rules={[{ required: true, message: "Template name required" }]}
+                    label="Template name"
+                    rules={[{ required: true, message: "Enter a template name" }]}
                   >
-                    <Input placeholder="e.g. Identity & Citizenship Verification" />
+                    <Input placeholder="e.g. Citizenship check" />
                   </Form.Item>
 
                   <Form.Item name="description" label="Description">
-                    <Input.TextArea rows={2} placeholder="Explain verification requirements..." />
+                    <Input.TextArea rows={2} placeholder="What this request checks" />
                   </Form.Item>
 
                   <Form.Item
-                    name="attributes"
-                    label="Requested Attributes (comma-separated)"
-                    rules={[{ required: true, message: "At least one attribute is required" }]}
-                    extra="Enter attribute keys to reveal from holder credential, e.g. fullName, age, nationality"
+                    name="schemaId"
+                    label="Document to check"
+                    rules={[{ required: !allowUnrestricted, message: "Choose the document the details must come from" }]}
+                    extra={
+                      documentTypes.length === 0 && !catalogLoading
+                        ? "No document types found yet. An issuer must publish one first."
+                        : undefined
+                    }
                   >
-                    <Input placeholder="fullName, email, employeeId" />
+                    <Select
+                      showSearch
+                      allowClear
+                      loading={catalogLoading}
+                      placeholder="Choose a document type"
+                      optionFilterProp="label"
+                      options={documentTypes.map((s) => ({ value: s.schemaId, label: schemaLabel(s) }))}
+                      onChange={() => form.setFieldsValue({ issuer: ANY_ISSUER, attributes: [], predicates: [] })}
+                    />
+                  </Form.Item>
+
+                  {schemaId && (
+                    <Form.Item name="issuer" label="Accept it from" initialValue={ANY_ISSUER}>
+                      <Select
+                        options={[{ value: ANY_ISSUER, label: "Any organization that issues this document" }, ...issuerOptions]}
+                      />
+                    </Form.Item>
+                  )}
+
+                  <Form.Item
+                    name="attributes"
+                    label="Details to show"
+                    extra={
+                      schemaId
+                        ? "The person shares these values with you."
+                        : "Choose a document first, or type detail names and press Enter."
+                    }
+                  >
+                    <Select
+                      mode={schemaAttributes.length > 0 ? "multiple" : "tags"}
+                      placeholder="Choose details"
+                      options={schemaAttributes.map((a) => ({ value: a, label: a }))}
+                    />
+                  </Form.Item>
+
+                  <div className="template-form-label">Checks without showing the value (optional)</div>
+                  <p className="template-form-hint">
+                    For example, check that age is at least 18 without seeing the date of birth. Only number details can be checked.
+                  </p>
+                  <Form.List name="predicates">
+                    {(fields, { add, remove }) => (
+                      <>
+                        {fields.map(({ key, name }) => (
+                          <Space key={key} align="baseline" wrap style={{ display: "flex", marginBottom: 4 }}>
+                            <Form.Item name={[name, "name"]} rules={[{ required: true, message: "Choose a detail" }]}>
+                              {schemaAttributes.length > 0 ? (
+                                <Select
+                                  style={{ width: 180 }}
+                                  placeholder="Detail"
+                                  options={schemaAttributes
+                                    .filter((a) => !chosenAttrs.includes(a))
+                                    .map((a) => ({ value: a, label: a }))}
+                                />
+                              ) : (
+                                <Input style={{ width: 180 }} placeholder="Detail name" />
+                              )}
+                            </Form.Item>
+                            <Form.Item name={[name, "p_type"]} initialValue=">=">
+                              <Select style={{ width: 130 }} options={PREDICATE_TYPES} />
+                            </Form.Item>
+                            <Form.Item name={[name, "p_value"]} rules={[{ required: true, message: "Enter a number" }]}>
+                              <InputNumber style={{ width: 120 }} placeholder="Value" />
+                            </Form.Item>
+                            <Button
+                              type="text"
+                              icon={<MinusCircleOutlined />}
+                              aria-label="Remove this check"
+                              onClick={() => remove(name)}
+                            />
+                          </Space>
+                        ))}
+                        <Form.Item>
+                          <Button type="dashed" onClick={() => add({ p_type: ">=" })} icon={<PlusOutlined />}>
+                            Add a check
+                          </Button>
+                        </Form.Item>
+                      </>
+                    )}
+                  </Form.List>
+
+                  <Form.Item name="comment" label="Message to the person (optional)">
+                    <Input placeholder="e.g. Needed to confirm your enrolment" />
+                  </Form.Item>
+
+                  <Form.Item
+                    name="manualReview"
+                    valuePropName="checked"
+                    initialValue={true}
+                    label="Check details myself before verifying"
+                    extra="On: shared details wait under 'Details received' until you check and verify them. Off: they are verified automatically. This also applies to QR codes and add-ons that use this template."
+                  >
+                    <Switch />
+                  </Form.Item>
+
+                  <Form.Item
+                    name="allowUnrestricted"
+                    valuePropName="checked"
+                    label="Accept details from any document"
+                    extra="Not recommended. The details could come from a document nobody checked. Leave this off to accept only the document chosen above."
+                  >
+                    <Switch />
                   </Form.Item>
 
                   <Button type="primary" htmlType="submit" icon={<PlusOutlined />} loading={creating}>
-                    Save Proof Template
+                    Save template
                   </Button>
                 </Form>
               ),
@@ -387,12 +548,17 @@ export const ProofTemplatesModal = ({ open, visible, onClose, connections = [], 
             loading={dispatching}
             onClick={() => handleDispatch(forceOverride)}
           >
-            Send Request to Holder
+            Send request
           </Button>,
         ]}
       >
-        <p style={{ color: "#64748b" }}>
-          Select the active holder connection to receive this Aries RFC 0454 proof request:
+        <p style={{ color: "var(--text-muted)" }}>
+          Choose who receives this verification request:
+        </p>
+        <p style={{ color: "var(--text-secondary)", fontSize: 12.5 }}>
+          {selectedTemplateForDispatch?.manualReview
+            ? "When the person shares, the details wait under 'Details received' for you to check and verify."
+            : "When the person shares, the details are verified automatically."}
         </p>
         <Select
           style={{ width: "100%", marginTop: 8 }}
@@ -401,9 +567,9 @@ export const ProofTemplatesModal = ({ open, visible, onClose, connections = [], 
             setSelectedConnectionId(val);
             setInFlightConflict(null);
           }}
-          placeholder="Select holder connection..."
+          placeholder="Choose a person"
         >
-          {connections.map((c) => (
+          {connections.filter((c) => !c.is_endorser).map((c) => (
             <Option key={c.connection_id || c.id} value={c.connection_id || c.id}>
               {c.their_label || c.alias || `Conn ${String(c.connection_id || c.id).slice(0, 8)}`} (
               {c.state || "active"})
@@ -416,8 +582,8 @@ export const ProofTemplatesModal = ({ open, visible, onClose, connections = [], 
             marginTop: 14,
             padding: "10px 12px",
             borderRadius: 8,
-            border: forceOverride ? "1px solid #FDE68A" : "1px solid #E2E8F0",
-            background: forceOverride ? "#FFFBEB" : "#F8FAFC",
+            border: forceOverride ? "1px solid var(--warning-border)" : "1px solid var(--border-color)",
+            background: forceOverride ? "var(--warning-bg)" : "var(--surface-2)",
             display: "flex",
             justifyContent: "space-between",
             alignItems: "center",
@@ -425,9 +591,9 @@ export const ProofTemplatesModal = ({ open, visible, onClose, connections = [], 
           }}
         >
           <div>
-            <div style={{ fontWeight: 600, fontSize: 13 }}>Override Pending In-Flight Request</div>
-            <div style={{ fontSize: 11.5, color: "#64748b" }}>
-              Pass <code>?force=true</code> if a previous request is still pending on this connection.
+            <div style={{ fontWeight: 600, fontSize: 13 }}>Replace a waiting request</div>
+            <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
+              Send this even if the person has not answered an earlier request.
             </div>
           </div>
           <Switch
@@ -444,12 +610,12 @@ export const ProofTemplatesModal = ({ open, visible, onClose, connections = [], 
             type="warning"
             showIcon
             style={{ marginTop: 14 }}
-            message="Proof Request Already In-Flight"
+            message="This person already has a request waiting"
             description={
               <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                 <span>{inFlightConflict.message}</span>
                 {inFlightConflict.data?.pres_ex_id && (
-                  <span style={{ fontSize: 11, fontFamily: "monospace", color: "#64748b" }}>
+                  <span style={{ fontSize: 11, fontFamily: "var(--font-mono)", color: "var(--text-muted)" }}>
                     Exchange ID: {inFlightConflict.data.pres_ex_id} ({inFlightConflict.data.state})
                   </span>
                 )}
@@ -459,7 +625,7 @@ export const ProofTemplatesModal = ({ open, visible, onClose, connections = [], 
                     size="small"
                     loading={dispatching}
                     onClick={() => handleDispatch(true)}
-                    style={{ background: "#D97706", borderColor: "#D97706", marginTop: 4 }}
+                    style={{ background: "var(--warning-color)", borderColor: "var(--warning-color)", marginTop: 4 }}
                   >
                     Override &amp; Send Anyway (?force=true)
                   </Button>

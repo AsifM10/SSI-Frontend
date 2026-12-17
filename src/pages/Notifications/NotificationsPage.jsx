@@ -2,6 +2,9 @@ import { useEffect } from "react";
 import { Table, Button, Space, Tag, Popconfirm, Card, message } from "antd";
 import { CheckOutlined, DeleteOutlined, ClearOutlined, SyncOutlined } from "@ant-design/icons";
 import { useDispatch, useSelector } from "react-redux";
+import { useNavigate } from "react-router-dom";
+import { selectUser } from "../../store/slices/authSlice";
+import { notificationTarget } from "../../utils/notificationTarget";
 import DashboardLayout from "../../layouts/DashboardLayout/DashboardLayout";
 import {
   selectNotifications,
@@ -13,15 +16,24 @@ import {
   clearAllNotifications,
 } from "../../store/slices/notificationsSlice";
 import "./NotificationsPage.css";
+import { stripLeadingEmoji } from "../../utils/helpers";
 
 export const NotificationsPage = () => {
   const dispatch = useDispatch();
+  const navigate = useNavigate();
+  const role = useSelector(selectUser)?.role;
   const notifications = useSelector(selectNotifications);
   const loading = useSelector(selectNotificationsLoading);
 
   useEffect(() => {
     dispatch(fetchNotifications());
   }, [dispatch]);
+
+  // A row opens what the notification is about.
+  const openNotification = (record) => {
+    if (!record.isRead) dispatch(markNotificationRead(record.id));
+    navigate(notificationTarget(role, record));
+  };
 
   const handleRefresh = () => {
     dispatch(fetchNotifications());
@@ -66,14 +78,14 @@ export const NotificationsPage = () => {
       key: "title",
       width: 220,
       render: (text, record) => (
-        <span style={{ fontWeight: record.isRead ? 400 : 600 }}>{text || "Notification"}</span>
+        <span style={{ fontWeight: record.isRead ? 400 : 600 }}>{stripLeadingEmoji(text) || "Notification"}</span>
       ),
     },
     {
       title: "Message",
       dataIndex: "message",
       key: "message",
-      render: (msg) => <span style={{ color: "#475569" }}>{msg}</span>,
+      render: (msg) => <span style={{ color: "var(--text-secondary)" }}>{msg}</span>,
     },
     {
       title: "Time",
@@ -88,7 +100,7 @@ export const NotificationsPage = () => {
       key: "actions",
       width: 140,
       render: (_, record) => (
-        <Space size="small">
+        <Space size="small" onClick={(e) => e.stopPropagation()}>
           {!record.isRead && (
             <Button
               type="text"
@@ -100,7 +112,7 @@ export const NotificationsPage = () => {
           <Popconfirm
             title="Delete this notification?"
             onConfirm={() => handleDelete(record.id)}
-            okText="Yes"
+            okText="Delete"
             cancelText="No"
           >
             <Button type="text" danger icon={<DeleteOutlined />} title="Delete" />
@@ -111,10 +123,10 @@ export const NotificationsPage = () => {
   ];
 
   return (
-    <DashboardLayout>
+    <DashboardLayout title="Notifications">
       <div className="notifications-page-container">
         <div className="notifications-page-header">
-          <h2>Notifications Center</h2>
+          <h2>Notifications</h2>
           <Space>
             <Button icon={<SyncOutlined />} onClick={handleRefresh}>
               Refresh
@@ -125,7 +137,7 @@ export const NotificationsPage = () => {
             <Popconfirm
               title="Clear all notifications?"
               onConfirm={handleClearAll}
-              okText="Yes"
+              okText="Clear all"
               cancelText="No"
             >
               <Button danger icon={<ClearOutlined />}>
@@ -142,6 +154,7 @@ export const NotificationsPage = () => {
             rowKey={(item) => item.id || `notif-${Math.random()}`}
             loading={loading}
             pagination={{ pageSize: 10 }}
+            onRow={(record) => ({ onClick: () => openNotification(record), style: { cursor: "pointer" } })}
           />
         </Card>
       </div>

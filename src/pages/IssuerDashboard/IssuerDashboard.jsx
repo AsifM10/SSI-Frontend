@@ -23,6 +23,7 @@ import {
   Alert,
   Descriptions,
   Spin,
+  Dropdown,
 } from "antd";
 import {
   AuditOutlined,
@@ -36,7 +37,6 @@ import {
   CheckCircleFilled,
   ClockCircleOutlined,
   SafetyCertificateOutlined,
-  QrcodeOutlined,
   SearchOutlined,
   DeleteOutlined,
   CloseCircleOutlined,
@@ -46,7 +46,6 @@ import {
   SendOutlined,
   ArrowRightOutlined,
   ArrowLeftOutlined,
-  DatabaseOutlined,
   DeploymentUnitOutlined,
   InfoCircleOutlined,
   CommentOutlined,
@@ -55,17 +54,24 @@ import {
   FieldStringOutlined,
   SyncOutlined,
 } from "@ant-design/icons";
+import StatusTag from "../../components/status/StatusTag";
+import BarChart from "../../components/charts/BarChart";
+import countByDay from "../../components/charts/countByDay";
 import DashboardLayout from "../../layouts/DashboardLayout/DashboardLayout";
+import { describeApiError } from "../../utils/apiErrors";
 import StatCard from "../../components/cards/StatCard/StatCard";
 import ConnectionModal from "../../components/modals/ConnectionModal/ConnectionModal";
 import ViewTemplateModal from "../../components/modals/ViewTemplateModal/ViewTemplateModal";
 import CredentialDetailsModal from "../../components/modals/CredentialDetailsModal/CredentialDetailsModal";
 import BatchIssueModal from "../../components/modals/BatchIssueModal/BatchIssueModal";
 import RevocationManagementModal from "../../components/modals/RevocationManagementModal/RevocationManagementModal";
-import { issuerApi } from "../../services/api/index.js";
+import { issuerApi, connectionsApi } from "../../services/api/index.js";
+import CredentialOfferQr from "../../components/issuer/CredentialOfferQr";
+import { websocketClient } from "../../services/websocket";
 import { issuerService, buildRequiredHolderAttributes } from "../../services/apiClient";
 import "./IssuerDashboard.css";
 import "../../components/modals/ViewTemplateModal/ViewTemplateModal.css";
+import { pageTitle, PORTAL_NAMES } from "../../copy/terms";
 
 const { Option } = Select;
 
@@ -78,6 +84,8 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
   const [schemas, setSchemas] = useState([]);
   const [credDefs, setCredDefs] = useState([]);
   const [connections, setConnections] = useState([]);
+  // People a document can go to: every connection except the ledger endorser.
+  const recipientConnections = useMemo(() => connections.filter((c) => !c.is_endorser), [connections]);
   const [activities, setActivities] = useState([]);
   const [proposals, setProposals] = useState([]);
   const [searchFilter, setSearchFilter] = useState("");
@@ -88,7 +96,6 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
   const [isSchemaModalOpen, setIsSchemaModalOpen] = useState(false);
   const [isCredDefModalOpen, setIsCredDefModalOpen] = useState(false);
   const [isConnectionModalOpen, setIsConnectionModalOpen] = useState(false);
-  const [isQRModalOpen, setIsQRModalOpen] = useState(false);
   const [isRevokeModalOpen, setIsRevokeModalOpen] = useState(false);
   const [selectedRecordToRevoke, setSelectedRecordToRevoke] = useState(null);
   const [revokeReason, setRevokeReason] = useState("");
@@ -123,7 +130,7 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
         issuerService.getCredentialDefinitions().catch(() => ({ success: true, data: [] })),
         issuerService.getConnections().catch(() => ({ success: true, data: [] })),
         issuerService.getIssuanceActivity().catch(() => ({ success: true, data: [] })),
-        issuerService.getProposals ? issuerService.getProposals().catch(() => ({ data: [] })) : Promise.resolve({ data: [] }),
+        issuerApi.getCredentialRequests().catch(() => ({ data: [] })),
         issuerService.getDashboardStats ? issuerService.getDashboardStats().catch(() => ({ success: true, data: {} })) : Promise.resolve({ success: true, data: {} }),
       ]);
 
@@ -176,7 +183,7 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
           cred_def_id: finalId,
           credentialDefinitionId: finalId,
           seqNo: seqNo || matchingSchema?.seqNo,
-          schemaName: matchingSchema?.name || matchingSchema?.schemaName || def.schemaName || def.tag || "Credential Template",
+          schemaName: matchingSchema?.name || matchingSchema?.schemaName || def.schemaName || def.tag || "Document template",
           schemaId: matchingSchema?.id || def.schemaId,
           attributes: def.attributes && def.attributes.length > 0 ? def.attributes : (matchingSchema?.attributes || []),
         };
@@ -262,9 +269,24 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
 
       if (connRes?.success) setConnections(Array.isArray(connRes.data) ? connRes.data : []);
       if (actRes?.success) setActivities(Array.isArray(actRes.data) ? actRes.data : []);
-      if (propRes?.success) setProposals(Array.isArray(propRes.data) ? propRes.data : []);
+      if (propRes?.success) {
+        const rows = Array.isArray(propRes.data) ? propRes.data : [];
+        setProposals(
+          rows
+            .filter((r) => String(r.status || "").toUpperCase() === "PENDING_APPROVAL")
+            .map((r) => ({
+              ...r,
+              holderName: r.holder_name || r.holder_username,
+              holderDid: r.holder_did,
+              schemaName: r.schema_name,
+              attributes: { ...(r.enriched_attributes || {}), ...(r.holder_inputs || {}) },
+              missing: Array.isArray(r.missing_attributes) ? r.missing_attributes : [],
+              createdAt: r.created_at,
+            }))
+        );
+      }
     } catch {
-      message.error("Failed to load issuer data");
+      message.error("Your organization's data could not be loaded. Try again in a moment.");
     } finally {
       setLoading(false);
     }
@@ -335,11 +357,11 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
 
   const handleCopyDID = () => {
     if (!currentIssuerDID) {
-      message.warning("DID not yet provisioned on ledger. Wallet provisioning required.");
+      message.warning("Your organization has no digital identity address yet. An administrator still needs to finish setting up your account.");
       return;
     }
     navigator.clipboard.writeText(currentIssuerDID);
-    message.success("DID copied to clipboard!");
+    message.success("Digital identity address copied");
   };
 
   // Create Schema Wizard Handlers
@@ -378,14 +400,14 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
       schemaForm.setFieldsValue({ name: "Citizen Identity Card", version: "1.0" });
       setSchemaAttributes(["citizenId", "fullName", "dob", "gender", "address", "state", "issuingAuthority"]);
     }
-    message.info(`Applied '${presetName}' template attributes!`);
+    message.info(`Added the '${presetName}' details`);
   };
 
   const handleProceedToPreview = async () => {
     try {
       const values = await schemaForm.validateFields();
       if (schemaAttributes.length === 0) {
-        message.warning("Please specify at least one attribute for the schema");
+        message.warning("Add at least one detail to the template");
         return;
       }
       setSchemaPreviewData({
@@ -410,7 +432,7 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
     setIsPublishingSchema(true);
     try {
       // Use the unified schema & credential definition creation API:
-      // POST http://10.210.13.22:5000/api/v1/issuer/credential-definitions
+      // POST /api/v1/issuer/credential-definitions
       const name = schemaPreviewData.name.trim();
       const version = (schemaPreviewData.version || "1.0").trim();
       const tag = (schemaPreviewData.tag || "default").trim();
@@ -539,7 +561,7 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
         }
         setSchemas((prev) => [newSchemaObj, ...(Array.isArray(prev) ? prev.filter((s) => s.id !== schemaId) : [])]);
 
-        message.success(`Schema '${name}' & Credential Definition registered simultaneously on ledger!`);
+        message.success(`Document template '${name}' is ready for issuing`);
         setIsSchemaModalOpen(false);
         setSchemaCreationStep(0);
         setSchemaPreviewData(null);
@@ -547,10 +569,10 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
         setSchemaAttributes(["fullName", "email", "role"]);
         await loadData();
       } else {
-        message.error(res?.message || "Failed to create Schema & Credential Definition");
+        message.error(res?.message || "The document template could not be created");
       }
     } catch (err) {
-      message.error(err.message || "Failed to publish schema & cred def to ledger");
+      message.error(err.message || "The document template could not be created");
     } finally {
       setIsPublishingSchema(false);
     }
@@ -602,13 +624,13 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
             } catch {}
           }
         }
-        message.success(`Credential Definition registered on ledger for '${schemaRecord.name}'!`);
+        message.success(`'${schemaRecord.name}' is ready for issuing`);
         await loadData();
       } else {
-        message.error(res?.message || "Failed to publish Credential Definition");
+        message.error(res?.message || "The issuing setup could not be created");
       }
     } catch (err) {
-      message.error(err?.message || "Failed to publish Credential Definition to ledger");
+      message.error(err?.message || "The issuing setup could not be created");
     } finally {
       setPublishingCredDefSchemaId(null);
     }
@@ -631,15 +653,15 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
         revocationRegistrySize: values.revocationRegistrySize || 1000,
       });
       if (res?.success) {
-        message.success("Credential Definition registered on ledger!");
+        message.success("Issuing setup created");
         setIsCredDefModalOpen(false);
         credDefForm.resetFields();
         await loadData();
       } else {
-        message.error(res?.message || "Failed to create Credential Definition");
+        message.error(res?.message || "The issuing setup could not be created");
       }
     } catch (err) {
-      message.error(err.message || "Failed to create Credential Definition");
+      message.error(err.message || "The issuing setup could not be created");
     }
   };
 
@@ -691,11 +713,9 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
           const cd = cdRes?.data?.credential_definition || cdRes?.credential_definition || cdRes?.data || cdRes;
           const schemaIdFromCd = cd?.schemaId || cd?.schema_id || seqNo;
 
-          if (cd?.value?.primary?.r) {
-            attrs = Object.keys(cd.value.primary.r).filter((k) => k !== "master_secret");
-          }
-
-          if (attrs.length === 0 && schemaIdFromCd) {
+          // The schema holds the exact attribute names; the cred def's key list
+          // (value.primary.r) is lower-cased, so it is only used when the schema is unreadable.
+          if (schemaIdFromCd) {
             try {
               const sRes = await issuerApi.getSchema(schemaIdFromCd);
               const sData = sRes?.data?.schema || sRes?.schema || sRes?.data;
@@ -710,6 +730,10 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
             } catch {
               // ignore
             }
+          }
+
+          if (attrs.length === 0 && cd?.value?.primary?.r) {
+            attrs = Object.keys(cd.value.primary.r).filter((k) => k !== "master_secret");
           }
         } catch {
           // ignore
@@ -733,7 +757,7 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
       setSelectedCredDefForIssue(def);
       issueForm.setFieldsValue({
         credentialDefinitionId: def.id,
-        holderDid: connections[0]?.connection_id || connections[0]?.their_did || "",
+        holderDid: recipientConnections[0]?.connection_id || recipientConnections[0]?.their_did || "",
       });
       if (def?.id) {
         handleCredDefChange(def.id);
@@ -745,11 +769,11 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
   const handleIssueCredential = async (values) => {
     try {
       if (!values.credentialDefinitionId) {
-        message.warning("Please select a published Credential Template");
+        message.warning("Choose a document template");
         return;
       }
       if (!values.holderDid) {
-        message.warning("Please select a recipient holder");
+        message.warning("Choose who receives the document");
         return;
       }
 
@@ -775,7 +799,7 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
       const seqNo =
         selectedDef?.seqNo ||
         targetSchema?.seqNo ||
-        (parts.length >= 4 && !isNaN(Number(parts[3])) ? parts[3] : "219");
+        (parts.length >= 4 && !isNaN(Number(parts[3])) ? parts[3] : null);
 
       const issuerDid = (
         didInfo?.rawDid ||
@@ -787,7 +811,7 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
       ).replace(/^did:sov:/, "").trim();
 
       if (!effectiveCredDefId || !effectiveCredDefId.includes(":3:CL:")) {
-        if (seqNo) {
+        if (seqNo && issuerDid) {
           effectiveCredDefId = `${issuerDid}:3:CL:${seqNo}:${selectedDef?.tag || "default"}`;
         }
       }
@@ -811,7 +835,7 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
               : [];
 
       if (schemaAttrs.length === 0) {
-        message.warning("Please wait for this template's claim attributes to load or select a published template.");
+        message.warning("Wait for the template's details to load, or choose another template.");
         return;
       }
 
@@ -850,15 +874,15 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
         schemaDetails
       );
       if (res?.success) {
-        message.success("Credential offer sent to holder!");
+        message.success("Document offered. The person can now accept it.");
         setIsIssueModalOpen(false);
         issueForm.resetFields();
         await loadData();
       } else {
-        message.error(res?.message || "Failed to issue credential");
+        message.error(describeApiError(res, "The document could not be issued"));
       }
     } catch (err) {
-      message.error(err?.message || "Failed to issue credential");
+      message.error(describeApiError(err, "The document could not be issued"));
     }
   };
 
@@ -874,13 +898,13 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
     try {
       const res = await issuerService.revokeCredential(selectedRecordToRevoke, revokeReason);
       if (res?.success) {
-        message.success("Credential successfully revoked on ledger!");
+        message.success("Document cancelled. It will no longer pass verification.");
         setIsRevokeModalOpen(false);
         setSelectedRecordToRevoke(null);
         loadData();
       }
     } catch (err) {
-      message.error(err.message || "Failed to revoke credential");
+      message.error(describeApiError(err, "The document could not be cancelled"));
     }
   };
 
@@ -888,60 +912,224 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
   const handleDeleteActivity = async (recordId) => {
     try {
       await issuerService.deleteActivityRecord(recordId);
-      message.success("Issuance record deleted");
+      message.success("Record deleted");
       loadData();
     } catch {
-      message.error("Failed to delete record");
+      message.error("The record could not be deleted");
     }
   };
 
   // Accept Proposal
-  const handleAcceptProposal = async (proposalId) => {
+  // Credential requests from holders (issuer approval queue)
+  const [approvingRequest, setApprovingRequest] = useState(null);
+  const [rejectingRequest, setRejectingRequest] = useState(null);
+  const [requestBusy, setRequestBusy] = useState(false);
+  const [busyRequestId, setBusyRequestId] = useState(null);
+  const [approveForm] = Form.useForm();
+  const [rejectForm] = Form.useForm();
+
+  const approveRequest = async (record, extraAttributes = {}) => {
+    const res = await issuerApi.approveCredentialRequest(record.id, { extra_attributes: extraAttributes });
+    return res?.success !== false;
+  };
+
+  const handleAcceptProposal = async (record) => {
+    if (record.missing?.length) {
+      approveForm.resetFields();
+      setApprovingRequest(record);
+      return;
+    }
     try {
-      const res = await issuerService.acceptProposal(proposalId);
-      if (res?.success) {
-        message.success("Proposal accepted! Credential issued and delivered.");
-        loadData();
-      }
-    } catch {
-      message.error("Failed to accept proposal");
+      setBusyRequestId(record.id);
+      if (await approveRequest(record)) message.success("Approved. The document was offered to the person.");
+      loadData();
+    } catch (err) {
+      message.error(describeApiError(err, "Could not approve the request"));
+    } finally {
+      setBusyRequestId(null);
     }
   };
 
-  // Reject Proposal
-  const handleRejectProposal = async (proposalId) => {
-    const reason = prompt("Enter reason for proposal rejection:", "Incomplete claims");
-    if (reason === null) return;
+  const submitApproval = async (values) => {
     try {
-      const res = await issuerService.rejectProposal(proposalId, reason);
-      if (res?.success) {
-        message.info("Proposal rejected");
-        loadData();
-      }
-    } catch {
-      message.error("Failed to reject proposal");
+      setRequestBusy(true);
+      if (await approveRequest(approvingRequest, values)) message.success("Approved. The document was offered to the person.");
+      setApprovingRequest(null);
+      loadData();
+    } catch (err) {
+      message.error(describeApiError(err, "Could not approve the request"));
+    } finally {
+      setRequestBusy(false);
     }
   };
+
+  const submitRejection = async ({ reason }) => {
+    try {
+      setRequestBusy(true);
+      await issuerApi.rejectCredentialRequest(rejectingRequest.id, reason);
+      message.info("Request rejected. The person has been told.");
+      setRejectingRequest(null);
+      loadData();
+    } catch (err) {
+      message.error(describeApiError(err, "Could not reject the request"));
+    } finally {
+      setRequestBusy(false);
+    }
+  };
+
+  const handleRejectProposal = (record) => {
+    rejectForm.resetFields();
+    setRejectingRequest(record);
+  };
+
+  const handleDeleteRequest = async (record) => {
+    try {
+      await issuerApi.deleteCredentialRequest(record.id);
+      message.success("Request removed");
+      loadData();
+    } catch (err) {
+      message.error(describeApiError(err, "Could not remove the request"));
+    }
+  };
+
+  const readyRequests = proposals.filter((p) => !p.missing?.length);
 
   const handleAcceptAllProposals = async () => {
-    try {
-      setLoading(true);
-      for (const prop of proposals) {
-        await issuerService.acceptProposal(prop.id);
+    setRequestBusy(true);
+    let done = 0;
+    for (const record of readyRequests) {
+      try {
+        if (await approveRequest(record)) done += 1;
+      } catch {
+        // counted below
       }
-      message.success(`All ${proposals.length} credential proposals accepted & issued!`);
+    }
+    setRequestBusy(false);
+    if (done === readyRequests.length) message.success(`Approved ${done} request${done === 1 ? "" : "s"}.`);
+    else message.warning(`Approved ${done} of ${readyRequests.length}. Open the rest one at a time to see why.`);
+    loadData();
+  };
+
+  // Live events (new requests, connections, accepted credentials) reload this page
+  useEffect(
+    () =>
+      websocketClient.on("refresh", ({ kinds = [] } = {}) => {
+        if (kinds.includes("credential") || kinds.includes("connection")) loadData();
+      }),
+    [loadData]
+  );
+
+  // Connections waiting for a manual accept
+  const isPendingConnection = (c) =>
+    ["request", "request-received"].includes(String(c?.state || c?.rfc23_state || "").toLowerCase());
+
+  const handleConnectionDecision = async (record, accept) => {
+    const connId = record.connection_id || record.id;
+    try {
+      if (accept) await connectionsApi.acceptRequest(connId);
+      else await connectionsApi.rejectRequest(connId);
+      message.success(accept ? "Connection accepted" : "Connection request declined");
       loadData();
-    } catch {
-      message.error("Failed to accept some proposals");
+    } catch (err) {
+      message.error(describeApiError(err, accept ? "Could not accept the connection" : "Could not decline the connection"));
+    }
+  };
+
+  const handleRemoveConnection = async (record) => {
+    try {
+      await connectionsApi.deleteConnection(record.connection_id || record.id);
+      message.success("Connection removed");
       loadData();
-    } finally {
-      setLoading(false);
+    } catch (err) {
+      message.error(describeApiError(err, "Could not remove the connection"));
+    }
+  };
+
+  // Exchanges that stopped half-way
+  const [problemExchange, setProblemExchange] = useState(null);
+  const [problemForm] = Form.useForm();
+
+  const runExchangeAction = async (key, record) => {
+    const credExId = record.cred_ex_id || record.id;
+    try {
+      if (key === "issue") {
+        await issuerApi.issueCredentialRecord(credExId, {});
+        message.success("Document issued");
+        loadData();
+      } else if (key === "offer") {
+        await issuerApi.sendCredentialOffer(credExId, {});
+        message.success("Document offered to the person");
+        loadData();
+      } else if (key === "status") {
+        const res = await issuerApi.getCredentialRecordRevocationStatus(credExId);
+        const d = res?.data || {};
+        Modal.info({
+          title: "Document status",
+          content: (
+            <div>
+              <p style={{ margin: "8px 0 4px" }}>{d.is_revoked ? "Cancelled" : "Valid"}</p>
+              {d.revoked_at && (
+                <p style={{ margin: 0, color: "var(--text-secondary)" }}>Cancelled on {new Date(d.revoked_at).toLocaleString()}</p>
+              )}
+              {!d.revocation_id && <p style={{ margin: 0, color: "var(--text-secondary)" }}>This document cannot be cancelled.</p>}
+            </div>
+          ),
+        });
+      } else if (key === "problem") {
+        problemForm.resetFields();
+        setProblemExchange(record);
+      }
+    } catch (err) {
+      message.error(describeApiError(err, "The action failed"));
+    }
+  };
+
+  const submitProblem = async ({ description }) => {
+    try {
+      await issuerApi.reportCredentialProblem(problemExchange.cred_ex_id || problemExchange.id, description);
+      message.success("Problem reported. This issuing attempt is closed.");
+      setProblemExchange(null);
+      loadData();
+    } catch (err) {
+      message.error(describeApiError(err, "Could not report the problem"));
+    }
+  };
+
+  // Credential definitions
+  const showCredDefStatus = async (credDefId) => {
+    try {
+      const res = await issuerApi.getCredDefRevocationStatus(credDefId);
+      const d = res?.data || {};
+      Modal.info({
+        title: "Issuing setup",
+        content: (
+          <Descriptions column={1} size="small" style={{ marginTop: 8 }}>
+            <Descriptions.Item label="Documents can be cancelled">{d.support_revocation ? "Yes" : "No"}</Descriptions.Item>
+            <Descriptions.Item label="Issued">{d.current_issued_count ?? 0}</Descriptions.Item>
+            <Descriptions.Item label="Cancelled">{d.current_revoked_count ?? 0}</Descriptions.Item>
+            {d.support_revocation && <Descriptions.Item label="Maximum documents">{d.max_credentials}</Descriptions.Item>}
+            {d.is_deprecated && <Descriptions.Item label="Retired">Yes</Descriptions.Item>}
+          </Descriptions>
+        ),
+      });
+    } catch (err) {
+      message.error(describeApiError(err, "Could not load the status"));
+    }
+  };
+
+  const retireCredDef = async (credDefId) => {
+    try {
+      await issuerApi.deprecateCredDef(credDefId);
+      message.success("Template retired");
+      loadData();
+    } catch (err) {
+      message.error(describeApiError(err, "The template could not be retired"));
     }
   };
 
   const proposalColumns = [
     {
-      title: "Requester (Holder)",
+      title: "Requested by",
       dataIndex: "holderName",
       key: "holderName",
       width: 220,
@@ -954,15 +1142,15 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
           .toUpperCase();
         return (
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            <Avatar style={{ backgroundColor: "#EFF6FF", color: "#2563EB", fontWeight: 750, fontSize: 11.5, border: "1px solid #DBEAFE", flexShrink: 0 }}>
+            <Avatar style={{ backgroundColor: "var(--primary-light)", color: "var(--primary-color)", fontWeight: 750, fontSize: 11.5, border: "1px solid var(--info-border)", flexShrink: 0 }}>
               {initials}
             </Avatar>
             <div style={{ minWidth: 0 }}>
               <strong style={{ color: "var(--text-primary)", display: "block", fontSize: 13, lineHeight: 1.3 }}>
-                {name || "Identity Holder"}
+                {name || "Person"}
               </strong>
               <Tooltip title={record.holderDid}>
-                <span style={{ fontSize: 11, color: "var(--text-muted)", fontFamily: "monospace", display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 140 }}>
+                <span style={{ fontSize: 11, color: "var(--text-muted)", fontFamily: "var(--font-mono)", display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 140 }}>
                   {record.holderDid || "—"}
                 </span>
               </Tooltip>
@@ -972,41 +1160,41 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
       },
     },
     {
-      title: "Requested Schema",
+      title: "Document",
       dataIndex: "schemaName",
       key: "schemaName",
       width: 200,
       render: (schema) => (
         <span className="schema-pill-tag">
-          <SafetyCertificateOutlined style={{ marginRight: 6, color: "#2563EB" }} />
-          {schema || "Verifiable Credential"}
+          <SafetyCertificateOutlined style={{ marginRight: 6, color: "var(--primary-color)" }} />
+          {schema || "Digital document"}
         </span>
       ),
     },
     {
-      title: "Proposed Claims",
+      title: "Details provided",
       dataIndex: "attributes",
       key: "attributes",
       width: 270,
       render: (attrs) => {
         const entries = Object.entries(attrs || {});
         if (entries.length === 0) {
-          return <span style={{ color: "var(--text-muted)", fontSize: 12 }}>No claims provided</span>;
+          return <span style={{ color: "var(--text-muted)", fontSize: 12 }}>No details provided</span>;
         }
         const [firstKey, firstVal] = entries[0];
         const remainingCount = entries.length - 1;
 
         const popoverContent = (
           <div style={{ minWidth: 260, maxWidth: 360 }}>
-            <div style={{ paddingBottom: 8, marginBottom: 8, borderBottom: "1px solid #F1F5F9", display: "flex", alignItems: "center", gap: 6 }}>
-              <FileTextOutlined style={{ color: "#2563EB" }} />
-              <strong style={{ fontSize: 13, color: "#0F172A" }}>Proposed Claims Payload ({entries.length})</strong>
+            <div style={{ paddingBottom: 8, marginBottom: 8, borderBottom: "1px solid var(--border-color)", display: "flex", alignItems: "center", gap: 6 }}>
+              <FileTextOutlined style={{ color: "var(--primary-color)" }} />
+              <strong style={{ fontSize: 13, color: "var(--text-primary)" }}>Proposed Claims Payload ({entries.length})</strong>
             </div>
             <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
               {entries.map(([k, v]) => (
-                <div key={k} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 12, padding: "3px 0", borderBottom: "1px dashed #F1F5F9" }}>
-                  <span style={{ color: "#64748B", fontWeight: 500 }}>{k}</span>
-                  <span style={{ fontWeight: 600, color: "#0F172A", fontFamily: "monospace" }}>{String(v)}</span>
+                <div key={k} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 12, padding: "3px 0", borderBottom: "1px dashed var(--border-color)" }}>
+                  <span style={{ color: "var(--text-muted)", fontWeight: 500 }}>{k}</span>
+                  <span style={{ fontWeight: 600, color: "var(--text-primary)", fontFamily: "var(--font-mono)" }}>{String(v)}</span>
                 </div>
               ))}
             </div>
@@ -1016,7 +1204,7 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
         return (
           <div className="claims-compact-cell">
             <Popover content={popoverContent} trigger="hover" placement="right">
-              <span className="claims-preview-pill" title="Hover to view all claims">
+              <span className="claims-preview-pill" title="Hover to see all details">
                 <span className="claims-preview-key">{firstKey}:</span>
                 <span className="claims-preview-val">{String(firstVal)}</span>
                 {remainingCount > 0 && (
@@ -1029,20 +1217,20 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
       },
     },
     {
-      title: "Note / Purpose",
-      dataIndex: "comment",
-      key: "comment",
+      title: "Status",
+      key: "missing",
       width: 240,
-      render: (comment) => (
-        <Tooltip title={comment}>
-          <div className="proposal-comment-cell">
-            <CommentOutlined style={{ color: "#94A3B8", marginRight: 6, flexShrink: 0 }} />
-            <span className="proposal-comment-text">
-              {comment || "Standard issuance request"}
-            </span>
-          </div>
-        </Tooltip>
-      ),
+      render: (_, record) => {
+        const text = record.missing?.length ? `You must fill in: ${record.missing.join(", ")}` : "Ready to issue";
+        return (
+          <Tooltip title={text}>
+            <div className="proposal-comment-cell">
+              <CommentOutlined style={{ color: "var(--text-muted)", marginRight: 6, flexShrink: 0 }} />
+              <span className="proposal-comment-text">{text}</span>
+            </div>
+          </Tooltip>
+        );
+      },
     },
     {
       title: "Received",
@@ -1061,7 +1249,7 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
     {
       title: "Actions",
       key: "actions",
-      width: 200,
+      width: 280,
       align: "right",
       render: (_, record) => (
         <Space size="small">
@@ -1070,21 +1258,22 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
             type="primary"
             icon={<CheckCircleOutlined />}
             className="btn-accept-proposal"
-            onClick={() => handleAcceptProposal(record.id)}
+            loading={busyRequestId === record.id}
+            onClick={() => handleAcceptProposal(record)}
           >
-            Accept & Issue
+            {record.missing?.length ? "Fill in & approve" : "Approve"}
+          </Button>
+          <Button size="small" className="btn-reject-proposal" onClick={() => handleRejectProposal(record)}>
+            Reject
           </Button>
           <Popconfirm
-            title="Reject credential proposal?"
-            description="Are you sure you want to reject this request?"
-            onConfirm={() => handleRejectProposal(record.id)}
-            okText="Yes, Reject"
-            cancelText="Cancel"
+            title="Remove this request?"
+            description="The person is not told. Use Reject to tell them."
+            okText="Remove"
             okButtonProps={{ danger: true }}
+            onConfirm={() => handleDeleteRequest(record)}
           >
-            <Button size="small" className="btn-reject-proposal">
-              Reject
-            </Button>
+            <Button size="small" type="text" danger icon={<DeleteOutlined />} aria-label="Remove request" />
           </Popconfirm>
         </Space>
       ),
@@ -1094,11 +1283,21 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
   const safeActivities = Array.isArray(activities) ? activities : [];
   const safeSchemas = Array.isArray(schemas) ? schemas : [];
 
-  const filteredActivities = safeActivities.filter(
-    (a) =>
-      String(a?.id || a?.cred_ex_id || "").toLowerCase().includes(searchFilter.toLowerCase()) ||
-      String(a?.holderDid || a?.holder_did || a?.holderName || "").toLowerCase().includes(searchFilter.toLowerCase())
-  );
+  // Search every column a person can read: reference, document, who it went to, status.
+  // (It used to check only the first of DID / name, so names never matched.)
+  const searchText = searchFilter.trim().toLowerCase();
+  const filteredActivities = searchText
+    ? safeActivities.filter((a) =>
+        [
+          a?.id, a?.cred_ex_id, a?.credExId,
+          a?.credentialDefinition, a?.credentialDefinitionId, a?.raw?.schema_name, a?.raw?.display_title,
+          a?.holderName, a?.holderDid, a?.raw?.holder_name, a?.raw?.holder_username, a?.raw?.holder_did,
+          a?.displayStatus,
+        ]
+          .filter(Boolean)
+          .some((v) => String(v).toLowerCase().includes(searchText))
+      )
+    : safeActivities;
 
   const activeCredDefSchema = safeSchemas.find(
     (s) =>
@@ -1117,7 +1316,7 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
   // Activity columns
   const activityColumns = [
     {
-      title: "Exchange ID",
+      title: "Reference",
       dataIndex: "id",
       key: "id",
       width: 170,
@@ -1128,7 +1327,7 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
       ),
     },
     {
-      title: "Credential Definition / Schema",
+      title: "Document",
       dataIndex: "credentialDefinitionId",
       key: "credentialDefinitionId",
       width: 240,
@@ -1145,7 +1344,7 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
           (record?.schemaName && record.schemaName !== "Verifiable Credential" ? record.schemaName : null) ||
           (record?.schema_name && record.schema_name !== "Verifiable Credential" ? record.schema_name : null) ||
           found?.tag ||
-          (id && id !== "N/A" ? id : "Verifiable Credential");
+          (id && id !== "N/A" ? id : "Digital document");
 
         const displayDefId = (id && id !== "N/A" ? id : found?.id) || "";
 
@@ -1164,18 +1363,25 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
       },
     },
     {
-      title: "Holder DID",
+      title: "Issued to",
       dataIndex: "holderDid",
       key: "holderDid",
       width: 200,
-      render: (did, record) => {
-        const matchingConn = connections.find(
-          (c) =>
-            c.connection_id === record?.connection_id ||
-            c.id === record?.connection_id ||
-            c.their_did === did
-        );
-        const label = matchingConn?.their_label || matchingConn?.alias || record?.holderName;
+      render: (didField, record) => {
+        // Records come in camelCase or snake_case. Compare only real values: comparing two missing
+        // ids (undefined === undefined) matched the first connection, the ledger endorser ("cdac").
+        const did = didField || record?.holder_did || null;
+        const recConnId = record?.connection_id || record?.connectionId || null;
+        const matchingConn = connections.find((c) => {
+          if (c.is_endorser) return false;
+          const cId = c.connection_id || c.id;
+          if (recConnId) return Boolean(cId) && cId === recConnId;
+          return Boolean(did) && c.their_did === did;
+        });
+        // The backend already names the holder (their profile name); the connection label is a fallback.
+        const label =
+          record?.holderName || record?.holder_name || record?.display_name ||
+          matchingConn?.their_label || matchingConn?.alias;
         return (
           <div>
             {label && label !== "Connected Holder" && label !== "Edge Holder" && (
@@ -1246,43 +1452,27 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
           ].includes(rawState);
 
         if (isRevoked) {
-          return (
-            <Tag color="error" icon={<CloseCircleOutlined />} style={{ whiteSpace: "nowrap" }}>
-              REVOKED
-            </Tag>
-          );
+          return <StatusTag tone="bad" label="Cancelled" />;
         }
 
         if (isRejected) {
           const reasonText = errorMsg
             ? errorMsg.replace(/^issuance-abandoned:\s*/i, "")
-            : "Holder rejected credential";
+            : "The person declined the document";
           return (
-            <Tooltip title={`Rejected by holder: ${reasonText}`}>
-              <Tag color="error" icon={<CloseCircleOutlined />} style={{ whiteSpace: "nowrap", cursor: "help" }}>
-                REJECTED
-              </Tag>
-            </Tooltip>
+            <StatusTag tone="neutral" label="Declined" title={`Declined: ${reasonText}`} />
           );
         }
 
         if (isAccepted) {
-          return (
-            <Tag color="success" icon={<CheckCircleOutlined />} style={{ whiteSpace: "nowrap" }}>
-              ACCEPTED
-            </Tag>
-          );
+          return <StatusTag tone="ok" label="Issued" />;
         }
 
-        return (
-          <Tag color="warning" icon={<ClockCircleOutlined />} style={{ whiteSpace: "nowrap" }}>
-            PENDING
-          </Tag>
-        );
+        return <StatusTag tone="warn" label="Waiting for the person" />;
       },
     },
     {
-      title: "Issued At",
+      title: "Issued on",
       dataIndex: "issuedAt",
       key: "issuedAt",
       width: 120,
@@ -1349,7 +1539,7 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
               icon={<EyeOutlined />}
               onClick={() => setSelectedCredentialForView(record)}
             >
-              Claims
+              Details
             </Button>
             {!isRevoked && !isRejected && isAccepted && (
               <Button
@@ -1358,13 +1548,36 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
                 icon={<CloseCircleOutlined />}
                 onClick={() => handleOpenRevokeModal(record)}
               >
-                Revoke
+                Cancel document
               </Button>
             )}
+            {(() => {
+              const items = [
+                rawState === "request-received" && { key: "issue", label: "Issue now" },
+                rawState === "proposal-received" && { key: "offer", label: "Send offer" },
+                isAccepted && !isRejected && { key: "status", label: "Check status" },
+                !isAccepted &&
+                  !isRevoked &&
+                  !isRejected &&
+                  !["abandoned", "declined", "deleted"].includes(rawState) && {
+                    key: "problem",
+                    label: "Stop and report a problem",
+                    danger: true,
+                  },
+              ].filter(Boolean);
+              return (
+                items.length > 0 && (
+                  <Dropdown menu={{ items, onClick: ({ key }) => runExchangeAction(key, record) }} trigger={["click"]}>
+                    <Button size="small">More</Button>
+                  </Dropdown>
+                )
+              );
+            })()}
             <Popconfirm
               title="Delete this record?"
+              description="This only removes it from your list. A document already issued stays valid."
               onConfirm={() => handleDeleteActivity(record.id)}
-              okText="Yes"
+              okText="Delete"
               cancelText="No"
             >
               <Button size="small" type="text" danger icon={<DeleteOutlined />} />
@@ -1379,19 +1592,19 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
     { title: "Name", dataIndex: "name", key: "name", render: (text) => <strong>{text}</strong> },
     { title: "Version", dataIndex: "version", key: "version", render: (v) => <Tag color="blue">{v || "1.0"}</Tag> },
     {
-      title: "Attributes",
+      title: "Details",
       dataIndex: "attributes",
       key: "attributes",
       render: (attrs) => (
         <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
           {attrs?.map((a) => (
-            <Tag key={a} color="geekblue">{a}</Tag>
+            <Tag key={a}>{a}</Tag>
           ))}
         </div>
       ),
     },
     {
-      title: "Cred Def ID",
+      title: "Issuing setup",
       dataIndex: "credentialDefinitionId",
       key: "credentialDefinitionId",
       render: (val, record) => {
@@ -1427,7 +1640,7 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
         if (cdId) {
           return (
             <Tooltip title={cdId}>
-              <Tag color="cyan" style={{ fontFamily: "monospace", maxWidth: 180, overflow: "hidden", textOverflow: "ellipsis" }}>
+              <Tag style={{ fontFamily: "var(--font-mono)", maxWidth: 180, overflow: "hidden", textOverflow: "ellipsis" }}>
                 {cdId}
               </Tag>
             </Tooltip>
@@ -1442,7 +1655,7 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
             onClick={() => handlePublishCredDefForSchema(record)}
             style={{ fontSize: 11 }}
           >
-            Publish Cred Def
+            Set up issuing
           </Button>
         );
       },
@@ -1484,7 +1697,7 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
         return (
           <Space>
             <Button size="small" icon={<EyeOutlined />} onClick={() => setSelectedSchemaForView(record)}>
-              View Template
+              View
             </Button>
             {!hasCredDef && (
               <Button
@@ -1493,8 +1706,33 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
                 loading={publishingCredDefSchemaId === record.id}
                 onClick={() => handlePublishCredDefForSchema(record)}
               >
-                Create Cred Def
+                Set up issuing
               </Button>
+            )}
+            {hasCredDef && (
+              <Dropdown
+                trigger={["click"]}
+                menu={{
+                  items: [
+                    { key: "status", label: "Issuing status" },
+                    { key: "retire", label: "Retire template", danger: true },
+                  ],
+                  onClick: ({ key }) => {
+                    if (key === "status") showCredDefStatus(cdId);
+                    else
+                      Modal.confirm({
+                        title: "Retire this template?",
+                        content:
+                          "It can no longer be used for new requests or QR codes. Documents already issued stay valid. This cannot be undone here.",
+                        okText: "Retire",
+                        okButtonProps: { danger: true },
+                        onOk: () => retireCredDef(cdId),
+                      });
+                  },
+                }}
+              >
+                <Button size="small">More</Button>
+              </Dropdown>
             )}
           </Space>
         );
@@ -1504,13 +1742,22 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
 
   const connectionColumns = [
     {
-      title: "Peer Label",
+      title: "Name",
       dataIndex: "their_label",
       key: "their_label",
-      render: (t, r) => <strong>{t || r.holderName || "Connected Holder"}</strong>,
+      render: (t, r) => (
+        <Space size={6} wrap>
+          <strong>{t || r.holderName || "Connected person"}</strong>
+          {r.is_endorser && (
+            <Tooltip title="Your connection to the ledger endorser. Document templates and revocation lists are published through it.">
+              <Tag color="blue">Ledger endorser · Default</Tag>
+            </Tooltip>
+          )}
+        </Space>
+      ),
     },
     {
-      title: "Their DID",
+      title: "ID address",
       dataIndex: "their_did",
       key: "their_did",
       render: (d, r) => (
@@ -1522,7 +1769,7 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
       ),
     },
     {
-      title: "State",
+      title: "Status",
       dataIndex: "state",
       key: "state",
       render: (s) => (
@@ -1531,46 +1778,85 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
         </Tag>
       ),
     },
+    {
+      title: "",
+      key: "actions",
+      align: "right",
+      width: 220,
+      render: (_, record) => record.is_endorser ? (
+        // The endorser connection is needed for every ledger write; the backend refuses to remove it.
+        <Tooltip title="This connection is needed to publish to the ledger, so it cannot be removed.">
+          <Tag>Can't be removed</Tag>
+        </Tooltip>
+      ) : (
+        <Space size="small">
+          {isPendingConnection(record) && (
+            <>
+              <Button size="small" type="primary" onClick={() => handleConnectionDecision(record, true)}>
+                Accept
+              </Button>
+              <Popconfirm
+                title="Decline this connection request?"
+                okText="Decline"
+                okButtonProps={{ danger: true }}
+                onConfirm={() => handleConnectionDecision(record, false)}
+              >
+                <Button size="small">Decline</Button>
+              </Popconfirm>
+            </>
+          )}
+          <Popconfirm
+            title="Remove this connection?"
+            description="You cannot issue to this person again until they reconnect."
+            okText="Remove"
+            okButtonProps={{ danger: true }}
+            onConfirm={() => handleRemoveConnection(record)}
+          >
+            <Button size="small" type="text" danger icon={<DeleteOutlined />} aria-label="Remove connection" />
+          </Popconfirm>
+        </Space>
+      ),
+    },
   ];
 
   const tabTitles = {
-    dashboard: "Issuer Portal • Overview",
-    schemas: "Issuer Portal • Schemas",
-    connections: "Issuer Portal • Connections",
-    issuance: "Issuer Portal • Issuance History",
+    dashboard: pageTitle("issuer", "Overview"),
+    schemas: pageTitle("issuer", "Document templates"),
+    connections: pageTitle("issuer", "Connections"),
+    issuance: pageTitle("issuer", "Issued documents"),
   };
 
   const didBadgeAction = (
     <div
       onClick={handleCopyDID}
-      title={currentIssuerDID ? `Click to copy Issuer DID (${currentIssuerDID})` : "DID Not Provisioned Yet (Pending Admin Approval / Provisioning)"}
+      title={currentIssuerDID ? `Your organization's digital identity address (${currentIssuerDID}). Click to copy it.` : "Your organization gets a digital identity address once an administrator approves it."}
       style={{
         display: "inline-flex",
         alignItems: "center",
         gap: 6,
         padding: "4px 12px",
-        borderRadius: 20,
-        background: currentIssuerDID ? "var(--surface-2)" : "#FEF3C7",
+        borderRadius: 8,
+        background: currentIssuerDID ? "var(--surface-2)" : "var(--warning-bg)",
         border: currentIssuerDID ? "1px solid var(--border-color)" : "1px solid #F59E0B",
         fontSize: 12,
         fontWeight: 600,
-        color: currentIssuerDID ? "var(--text-primary)" : "#B45309",
+        color: currentIssuerDID ? "var(--text-primary)" : "var(--warning-color)",
         cursor: currentIssuerDID ? "pointer" : "default",
         transition: "all 0.2s ease",
       }}
     >
-      <SafetyCertificateOutlined style={{ color: currentIssuerDID ? "#2563EB" : "#F59E0B" }} />
+      <SafetyCertificateOutlined style={{ color: currentIssuerDID ? "var(--primary-color)" : "var(--warning-color)" }} />
       <span>
         {currentIssuerDID
-          ? `DID: ${currentIssuerDID.length > 22 ? `${currentIssuerDID.slice(0, 19)}...` : currentIssuerDID}`
-          : "DID: Pending Provisioning"}
+          ? `ID address: ${currentIssuerDID.length > 22 ? `${currentIssuerDID.slice(0, 19)}...` : currentIssuerDID}`
+          : "ID address: waiting for approval"}
       </span>
       {currentIssuerDID && <CopyOutlined style={{ fontSize: 11, color: "var(--text-muted)" }} />}
     </div>
   );
 
   return (
-    <DashboardLayout title={tabTitles[activeTab] || "Issuer Portal"} role="issuer" actions={didBadgeAction}>
+    <DashboardLayout title={tabTitles[activeTab] || PORTAL_NAMES.issuer} role="issuer" actions={didBadgeAction}>
       <div className="issuer-dashboard animate-in">
         {/* ========================================================= */}
         {/* TAB: OVERVIEW (Dashboard Overview)                        */}
@@ -1580,58 +1866,58 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
             {/* 4 Stat Cards Row (Overview Only) */}
             <div className="kpi-stats-row">
               <StatCard
-                title="TOTAL ISSUANCES"
+                title="DOCUMENTS ISSUED"
                 value={
                   dashboardStats?.totalIssuances ??
                   dashboardStats?.total_issuances ??
                   activities.length
                 }
-                label="Verifiable Credentials"
+                label="All time"
                 accent={{
-                  color: "#2563EB",
-                  bg: "#EFF6FF",
-                  grad: "linear-gradient(135deg, #1B365D, #2563EB)",
+                  color: "var(--primary-color)",
+                  bg: "var(--primary-light)",
+
                   icon: <AuditOutlined />,
                 }}
               />
               <StatCard
-                title="ACTIVE SCHEMAS"
+                title="DOCUMENT TEMPLATES"
                 value={myAuthoredSchemas.length}
-                label="Credential Templates"
+                label="Ready to use"
                 accent={{
-                  color: "#2563EB",
-                  bg: "#EFF6FF",
-                  grad: "linear-gradient(135deg, #1B365D, #2563EB)",
+                  color: "var(--primary-color)",
+                  bg: "var(--primary-light)",
+
                   icon: <FileTextOutlined />,
                 }}
               />
               <StatCard
-                title="ACTIVE CREDENTIALS"
+                title="VALID DOCUMENTS"
                 value={
                   dashboardStats?.activeCredentials ??
                   dashboardStats?.active_credentials ??
                   activities.filter((a) => !a.revoked && a.revocationStatus !== "revoked").length
                 }
-                label="In-Circulation & Valid"
+                label="Not cancelled"
                 accent={{
-                  color: "#2563EB",
-                  bg: "#EFF6FF",
-                  grad: "linear-gradient(135deg, #1B365D, #2563EB)",
+                  color: "var(--primary-color)",
+                  bg: "var(--primary-light)",
+
                   icon: <CheckCircleOutlined />,
                 }}
               />
               <StatCard
-                title="CONNECTED HOLDERS"
+                title="CONNECTED PEOPLE"
                 value={
                   dashboardStats?.connectedHolders ??
                   dashboardStats?.connected_holders ??
                   connections.length
                 }
-                label="Active Peer Connections"
+                label="Active connections"
                 accent={{
-                  color: "#2563EB",
-                  bg: "#EFF6FF",
-                  grad: "linear-gradient(135deg, #1B365D, #2563EB)",
+                  color: "var(--primary-color)",
+                  bg: "var(--primary-light)",
+
                   icon: <TeamOutlined />,
                 }}
               />
@@ -1641,29 +1927,23 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
             {!isWalletProvisioned && (
               <div
                 style={{
-                  background: "#FFFBEB",
-                  border: "1px solid #FDE68A",
-                  borderRadius: 12,
+                  background: "var(--warning-bg)",
+                  border: "1px solid var(--warning-border)",
+                  borderRadius: 8,
                   padding: "16px 20px",
                   display: "flex",
                   alignItems: "flex-start",
                   gap: 14,
                 }}
               >
-                <InfoCircleOutlined style={{ color: "#D97706", fontSize: 22, marginTop: 2 }} />
+                <InfoCircleOutlined style={{ color: "var(--warning-text)", fontSize: 22, marginTop: 2 }} />
                 <div style={{ flex: 1 }}>
-                  <div style={{ fontWeight: 700, fontSize: 14, color: "#92400E", marginBottom: 4 }}>
-                    Tenant Sub-Wallet & Public DID Not Provisioned
+                  <div style={{ fontWeight: 700, fontSize: 14, color: "var(--warning-text)", marginBottom: 4 }}>
+                    Your account is still being set up
                   </div>
-                  <div style={{ fontSize: 13, color: "#78350F", lineHeight: 1.6 }}>
-                    Your account registration status is <strong>"{user?.registrationStatus || 'APPROVED'}"</strong>, but its dedicated ACA-Py multi-tenant sub-wallet has not yet been initialized on the <strong>CDAC-SSI Ledger</strong>.
-                    <br />
-                    To provision the tenant sub-wallet and obtain a live public DID, execute the provisioning endpoint in Swagger:
-                    <div style={{ marginTop: 8, padding: "8px 12px", background: "#FEF3C7", borderRadius: 6, fontFamily: "monospace", fontSize: 12 }}>
-                      <strong>POST</strong> /api/v1/admin/registrations/{user?.userId || user?.id || "425d669b-477c-4182-854c-1611397edf1f"}/approve
-                      <br />
-                      <strong>Body:</strong> &#123; "walletName": "{(user?.username || 'asif_issuer')}_subwallet" &#125;
-                    </div>
+                  <div style={{ fontSize: 13, color: "var(--warning-color)", lineHeight: 1.6 }}>
+                    Your organization does not have a digital identity address yet, so it cannot issue documents.
+                    An administrator needs to finish setting up your account. Contact your administrator if this takes long.
                   </div>
                 </div>
               </div>
@@ -1678,95 +1958,55 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
                 padding: "12px 18px",
                 background: "var(--surface-1)",
                 border: "1px solid var(--border-color)",
-                borderRadius: 12,
+                borderRadius: 8,
                 fontSize: 13,
                 flexWrap: "wrap",
                 gap: 10,
               }}
             >
               <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                <SafetyCertificateOutlined style={{ color: currentIssuerDID ? "#2563EB" : "#F59E0B", fontSize: 18 }} />
+                <SafetyCertificateOutlined style={{ color: currentIssuerDID ? "var(--primary-color)" : "var(--warning-color)", fontSize: 18 }} />
                 <div>
                   <span style={{ fontSize: 11, textTransform: "uppercase", fontWeight: 700, color: "var(--text-muted)", letterSpacing: "0.5px" }}>
-                    Issuer Identity (DID):
+                    Organization ID address:
                   </span>{" "}
                   {currentIssuerDID ? (
                     <code style={{ fontSize: 13, fontWeight: 700, color: "var(--text-primary)" }}>{currentIssuerDID}</code>
                   ) : (
-                    <Tag color="warning" style={{ fontWeight: 700 }}>PENDING WALLET PROVISIONING</Tag>
+                    <Tag color="warning" style={{ fontWeight: 700 }}>Waiting for setup</Tag>
                   )}
                 </div>
               </div>
               <Button size="small" icon={<CopyOutlined />} onClick={handleCopyDID} disabled={!currentIssuerDID}>
-                Copy DID
+                Copy
               </Button>
             </div>
-            {/* Real-time Telemetry Status */}
-            <div className="overview-telemetry-grid animate-in-d1">
-              <div className="telemetry-mini-card">
-                <div className="telemetry-icon-box" style={{ background: "#EFF6FF", color: "#2563EB" }}>
-                  <DatabaseOutlined />
-                </div>
-                <div>
-                  <div className="telemetry-label">Ledger Connection</div>
-                  <div className="telemetry-val">
-                    <a
-                      href="http://10.210.13.22:9000/"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      style={{ color: "inherit", textDecoration: "none" }}
-                    >
-                      CDAC-SSI Ledger
-                    </a>
-                  </div>
-                  <div className="telemetry-sub">Status: Synced</div>
-                </div>
-              </div>
 
-              <div className="telemetry-mini-card">
-                <div className="telemetry-icon-box" style={{ background: "#EFF6FF", color: "#2563EB" }}>
-                  <SafetyCertificateOutlined />
-                </div>
-                <div>
-                  <div className="telemetry-label">Cryptographic Engine</div>
-                  <div className="telemetry-val">AnonCreds v1.0</div>
-                  <div className="telemetry-sub">Ed25519 & BBS+ Signatures</div>
-                </div>
+            {/* Issuing activity over the last 14 days, from your own records */}
+            <div className="content-card">
+              <div className="chart-card-head">
+                <h3>Documents issued, last 14 days</h3>
+                <span>{activities.length} recent records</span>
               </div>
-
-              <div className="telemetry-mini-card">
-                <div className="telemetry-icon-box" style={{ background: "#EFF6FF", color: "#2563EB" }}>
-                  <KeyOutlined />
-                </div>
-                <div>
-                  <div className="telemetry-label">Revocation Accumulator</div>
-                  <div className="telemetry-val">Dynamic Accumulator</div>
-                  <div className="telemetry-sub">Zero Sensitive Data Leakage</div>
-                </div>
-              </div>
-
-              <div className="telemetry-mini-card">
-                <div className="telemetry-icon-box" style={{ background: "#EFF6FF", color: "#2563EB" }}>
-                  <DeploymentUnitOutlined />
-                </div>
-                <div>
-                  <div className="telemetry-label">DIDComm Protocol</div>
-                  <div className="telemetry-val">DIDComm v2 Peer</div>
-                  <div className="telemetry-sub">End-to-End Encrypted Handshakes</div>
-                </div>
-              </div>
+              <BarChart
+                data={countByDay(activities, 14, ["issuedAt", "created_at", "createdAt", "updated_at"])}
+                height={190}
+                label="Documents issued per day"
+                valueLabel="documents"
+                emptyText="No documents issued in the last 14 days."
+              />
             </div>
 
             {/* Recent Issuances */}
             <div className="content-card animate-in-d2">
               <div className="issuance-subtab-toolbar" style={{ borderBottom: "none", paddingBottom: 0, marginBottom: 16 }}>
                 <div>
-                  <h2 className="issuance-subtab-title" style={{ fontSize: 18 }}>Recent Issuance Activity</h2>
+                  <h2 className="issuance-subtab-title" style={{ fontSize: 18 }}>Recently issued</h2>
                   <p className="issuance-subtab-desc">
-                    Latest cryptographically signed verifiable credentials delivered to identity holders
+                    The latest documents your organization issued
                   </p>
                 </div>
-                <Button type="link" onClick={() => navigate("/issuer-issuance")} style={{ fontWeight: 600, color: "#2563EB" }}>
+                <Button type="link" onClick={() => navigate("/issuer-issuance")} style={{ fontWeight: 600, color: "var(--primary-color)" }}>
                   View Full History & Audit Log <ArrowRightOutlined />
                 </Button>
               </div>
@@ -1787,9 +2027,9 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
                 <span className="about-header-badge">
                   <InfoCircleOutlined /> Workflow Guide
                 </span>
-                <h2>5-Step Verifiable Credential Lifecycle</h2>
+                <h2>How issuing works</h2>
                 <p>
-                  A simple step-by-step workflow of how verifiable credentials are created, signed, and managed.
+                  The five steps from creating a document to managing it.
                 </p>
               </div>
 
@@ -1801,8 +2041,8 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
                       <FileTextOutlined />
                     </div>
                   </div>
-                  <h5>Define Schema</h5>
-                  <p>Specify the credential attributes (e.g., Name, ID, Organization) on the ledger.</p>
+                  <h5>Create a template</h5>
+                  <p>Choose the details the document will hold, such as name, ID number or course.</p>
                 </div>
 
                 <div className="lifecycle-step">
@@ -1812,8 +2052,8 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
                       <KeyOutlined />
                     </div>
                   </div>
-                  <h5>Create Cred Def</h5>
-                  <p>Generate cryptographic signing keys and setup revocation rules.</p>
+                  <h5>Set up issuing</h5>
+                  <p>Create the keys used to sign documents, and choose whether they can be cancelled.</p>
                 </div>
 
                 <div className="lifecycle-step">
@@ -1823,8 +2063,8 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
                       <LinkOutlined />
                     </div>
                   </div>
-                  <h5>Connect Holder</h5>
-                  <p>Establish a secure, encrypted DIDComm channel with the holder's wallet.</p>
+                  <h5>Connect with the person</h5>
+                  <p>The person scans your QR code with their digital identity wallet.</p>
                 </div>
 
                 <div className="lifecycle-step">
@@ -1834,8 +2074,8 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
                       <SendOutlined />
                     </div>
                   </div>
-                  <h5>Issue Credential</h5>
-                  <p>Digitally sign and securely transmit verifiable credentials to the holder.</p>
+                  <h5>Issue the document</h5>
+                  <p>Fill in the details and send the signed document to the person.</p>
                 </div>
 
                 <div className="lifecycle-step">
@@ -1845,8 +2085,8 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
                       <SafetyCertificateOutlined />
                     </div>
                   </div>
-                  <h5>Manage Status</h5>
-                  <p>Audit issuance records and update non-revocation status on the ledger.</p>
+                  <h5>Manage documents</h5>
+                  <p>See what you issued and cancel a document if it is no longer valid.</p>
                 </div>
               </div>
             </div>
@@ -1860,13 +2100,13 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
           <div className="content-card animate-in-d1">
             <div className="issuance-subtab-toolbar">
               <div>
-                <h2 className="issuance-subtab-title" style={{ fontSize: 18 }}>Credential Schemas & Templates</h2>
+                <h2 className="issuance-subtab-title" style={{ fontSize: 18 }}>Document templates</h2>
                 <p className="issuance-subtab-desc">
-                  W3C compliant schema templates authored and anchored on the decentralized ledger
+                  The kinds of documents your organization can issue
                 </p>
               </div>
-              <Button type="primary" icon={<PlusOutlined />} onClick={handleOpenCreateSchemaModal} style={{ background: "#1B365D", borderColor: "#1B365D", borderRadius: 8, fontWeight: 600 }}>
-                Create New Schema
+              <Button type="primary" icon={<PlusOutlined />} onClick={handleOpenCreateSchemaModal} style={{ background: "var(--primary-dark)", borderColor: "var(--primary-color)", borderRadius: 8, fontWeight: 600 }}>
+                New template
               </Button>
             </div>
 
@@ -1874,27 +2114,26 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
               <div style={{
                 textAlign: "center",
                 padding: "48px 24px",
-                background: "#f8fafc",
-                borderRadius: 12,
-                border: "1px dashed #cbd5e1",
+                background: "var(--surface-hover)",
+                borderRadius: 8,
+                border: "1px dashed var(--border-hover)",
                 margin: "12px 0 20px",
               }}>
-                <SafetyCertificateOutlined style={{ fontSize: 48, color: "#94a3b8", marginBottom: 14 }} />
-                <h3 style={{ fontSize: 17, fontWeight: 700, color: "#1e293b", marginBottom: 6 }}>
-                  No Authored Schemas Yet
+                <SafetyCertificateOutlined style={{ fontSize: 48, color: "var(--text-muted)", marginBottom: 14 }} />
+                <h3 style={{ fontSize: 17, fontWeight: 700, color: "var(--text-primary)", marginBottom: 6 }}>
+                  No templates yet
                 </h3>
-                <p style={{ color: "#64748b", maxWidth: 520, margin: "0 auto 20px", fontSize: 13.5, lineHeight: 1.6 }}>
-                  You have not published any credential schemas to the ledger under your Issuer DID yet.
-                  Click below to create and register your first credential schema template on the ledger.
+                <p style={{ color: "var(--text-muted)", maxWidth: 520, margin: "0 auto 20px", fontSize: 13.5, lineHeight: 1.6 }}>
+                  Create a template for each kind of document you issue, such as a degree certificate or employee ID.
                 </p>
                 <Button
                   type="primary"
                   icon={<PlusOutlined />}
                   onClick={handleOpenCreateSchemaModal}
                   size="middle"
-                  style={{ background: "#2563EB", borderColor: "#2563EB", fontWeight: 600, borderRadius: 8 }}
+                  style={{ background: "var(--primary-color)", borderColor: "var(--primary-color)", fontWeight: 600, borderRadius: 8 }}
                 >
-                  Create Your First Schema
+                  Create your first template
                 </Button>
               </div>
             ) : (
@@ -1918,13 +2157,13 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
           <div className="content-card animate-in-d1">
             <div className="issuance-subtab-toolbar">
               <div>
-                <h2 className="issuance-subtab-title" style={{ fontSize: 18 }}>Connected Identity Holders</h2>
+                <h2 className="issuance-subtab-title" style={{ fontSize: 18 }}>Connected people</h2>
                 <p className="issuance-subtab-desc">
-                  Encrypted pairwise DIDComm peer connections established with digital identity wallets
+                  People who connected their digital identity wallet to your organization
                 </p>
               </div>
-              <Button type="primary" icon={<LinkOutlined />} onClick={() => setIsConnectionModalOpen(true)} style={{ background: "#1B365D", borderColor: "#1B365D", borderRadius: 8, fontWeight: 600 }}>
-                Open Connection Manager
+              <Button type="primary" icon={<LinkOutlined />} onClick={() => setIsConnectionModalOpen(true)} style={{ background: "var(--primary-dark)", borderColor: "var(--primary-color)", borderRadius: 8, fontWeight: 600 }}>
+                Manage connections
               </Button>
             </div>
             <Table
@@ -1936,6 +2175,7 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
               className="issuance-table"
               scroll={{ x: 750 }}
             />
+            <CredentialOfferQr credDefs={myCredDefs} schemas={schemas} />
           </div>
         )}
 
@@ -1953,8 +2193,8 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
                   key: "history",
                   label: (
                     <span className="issuance-tab-label">
-                      <ClockCircleOutlined style={{ color: issuanceSubTab === "history" ? "#2563EB" : undefined }} />
-                      <span>Issued Credentials & Audit Log</span>
+                      <ClockCircleOutlined style={{ color: issuanceSubTab === "history" ? "var(--primary-color)" : undefined }} />
+                      <span>Issued documents</span>
                       <span className="tab-counter-badge audit-badge">
                         {activities.length}
                       </span>
@@ -1965,41 +2205,42 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
                       <div className="issuance-subtab-toolbar">
                         <div>
                           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                            <h3 className="issuance-subtab-title">Issued Credentials & Audit Trail</h3>
+                            <h3 className="issuance-subtab-title">Issued documents</h3>
                             <span className="tab-counter-badge audit-badge">{activities.length} Records</span>
                           </div>
                           <p className="issuance-subtab-desc">
-                            Immutable ledger records of signed verifiable credentials and revocation status
+                            Every document your organization issued, and whether it is still valid
                           </p>
                         </div>
                         <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
                           <Input
                             prefix={<SearchOutlined style={{ color: "var(--text-muted)" }} />}
-                            placeholder="Filter by ID or Holder DID..."
+                            placeholder="Search by reference, document or person"
                             value={searchFilter}
                             onChange={(e) => setSearchFilter(e.target.value)}
                             style={{ width: 250, borderRadius: 8 }}
                             allowClear
                           />
-                          <Button
-                            icon={<DeploymentUnitOutlined />}
-                            onClick={() => setIsBatchModalOpen(true)}
-                          >
-                            Batch Issue
-                          </Button>
+                          {/* Off until the batch form collects each person's details: it sent empty
+                              ones in a shape the backend ignores, so nothing was ever issued. */}
+                          <Tooltip title="Coming soon. Issue one at a time for now.">
+                            <Button icon={<DeploymentUnitOutlined />} disabled>
+                              Issue to many
+                            </Button>
+                          </Tooltip>
                           <Button
                             icon={<SafetyCertificateOutlined />}
                             onClick={() => setIsRevocationModalOpen(true)}
                           >
-                            Revocation Registries
+                            Cancellation lists
                           </Button>
                           <Button
                             type="primary"
                             icon={<PlusOutlined />}
                             onClick={handleOpenIssueModal}
-                            style={{ background: "#1B365D", borderColor: "#1B365D", borderRadius: 8, fontWeight: 600 }}
+                            style={{ background: "var(--primary-dark)", borderColor: "var(--primary-color)", borderRadius: 8, fontWeight: 600 }}
                           >
-                            Issue New Credential
+                            Issue document
                           </Button>
                         </div>
                       </div>
@@ -2019,8 +2260,8 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
                   key: "requests",
                   label: (
                     <span className="issuance-tab-label">
-                      <InboxOutlined style={{ color: proposals.length > 0 ? "#F59E0B" : "inherit" }} />
-                      <span>Pending Requests Queue</span>
+                      <InboxOutlined style={{ color: proposals.length > 0 ? "var(--warning-color)" : "inherit" }} />
+                      <span>Requests</span>
                       {proposals.length > 0 ? (
                         <span className="tab-counter-badge queue-badge">{proposals.length}</span>
                       ) : (
@@ -2033,32 +2274,34 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
                       <div className="issuance-subtab-toolbar">
                         <div>
                           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                            <h3 className="issuance-subtab-title">Incoming Credential Requests</h3>
+                            <h3 className="issuance-subtab-title">Document requests</h3>
                             {proposals.length > 0 && (
                               <span className="tab-counter-badge queue-badge">{proposals.length} Pending</span>
                             )}
                           </div>
                           <p className="issuance-subtab-desc">
-                            Review and accept or reject verifiable credential requests submitted by connected peer holders
+                            People asking for a document. Each one waits for your approval.
                           </p>
                         </div>
-                        {proposals.length > 0 && (
-                          <Button
-                            type="primary"
-                            icon={<CheckCircleFilled />}
-                            className="btn-accept-all"
-                            onClick={handleAcceptAllProposals}
+                        {readyRequests.length > 1 && (
+                          <Popconfirm
+                            title={`Approve ${readyRequests.length} requests?`}
+                            description="Each person is offered their document. Requests with missing details are left for you to fill in."
+                            okText="Approve all"
+                            onConfirm={handleAcceptAllProposals}
                           >
-                            Accept All Requests
-                          </Button>
+                            <Button type="primary" icon={<CheckCircleFilled />} className="btn-accept-all" loading={requestBusy}>
+                              Approve all ready ({readyRequests.length})
+                            </Button>
+                          </Popconfirm>
                         )}
                       </div>
                       {proposals.length === 0 ? (
                         <div style={{ textAlign: "center", padding: "48px 20px" }}>
                           <InboxOutlined style={{ fontSize: 44, color: "var(--text-muted)", marginBottom: 12 }} />
-                          <h4 style={{ margin: "0 0 6px", color: "var(--text-primary)" }}>No Pending Requests</h4>
+                          <h4 style={{ margin: "0 0 6px", color: "var(--text-primary)" }}>No requests waiting</h4>
                           <p style={{ color: "var(--text-secondary)", fontSize: 13, margin: 0 }}>
-                            All holder credential requests have been processed. New requests will appear here in real-time.
+                            New requests appear here as they arrive.
                           </p>
                         </div>
                       ) : (
@@ -2087,8 +2330,8 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
         <Modal
           title={
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <SendOutlined style={{ color: "#4F46E5" }} />
-              <span>Issue Verifiable Credential to Peer</span>
+              <SendOutlined style={{ color: "var(--primary-color)" }} />
+              <span>Issue a document</span>
             </div>
           }
           open={isIssueModalOpen}
@@ -2103,10 +2346,10 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
             <Alert
               type="warning"
               showIcon
-              message="No Credential Definitions Registered"
+              message="No template is ready for issuing"
               description={
                 <span>
-                  Before issuing credentials, you must publish a Credential Definition for a Schema. Please visit the{" "}
+                  Before you can issue, set up issuing for a template on the{" "}
                   <a
                     onClick={() => {
                       setIsIssueModalOpen(false);
@@ -2114,9 +2357,9 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
                     }}
                     style={{ fontWeight: 600, textDecoration: "underline" }}
                   >
-                    Schemas & Templates tab
+                    Document templates page
                   </a>{" "}
-                  and click <strong>Publish Cred Def</strong>.
+                  using <strong>Set up issuing</strong>.
                 </span>
               }
               style={{ marginBottom: 16 }}
@@ -2127,8 +2370,8 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
             <Alert
               type="info"
               showIcon
-              message="No Active Peer Connections"
-              description="You need at least one connected Holder wallet to issue a credential. Please use the Connections tab or QR code to connect with a Holder."
+              message="No one is connected yet"
+              description="Someone needs to connect their digital identity wallet before you can issue to them. Share a QR code from the Connections page."
               style={{ marginBottom: 16 }}
             />
           )}
@@ -2137,18 +2380,18 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
             <Alert
               type="warning"
               showIcon
-              message="No Credential Definitions Found"
+              message="No template is ready for issuing"
               description={
                 <span>
-                  You need to create a Credential Definition before you can issue credentials.{" "}
+                  Create a template and set up issuing first.{" "}
                   <a
                     onClick={() => {
                       setIsIssueModalOpen(false);
                       handleOpenCreateSchemaModal();
                     }}
-                    style={{ fontWeight: 600, textDecoration: "underline", color: "#2563eb" }}
+                    style={{ fontWeight: 600, textDecoration: "underline", color: "var(--primary-color)" }}
                   >
-                    Create Schema & Cred Def now
+                    Create a template now
                   </a>
                 </span>
               }
@@ -2162,23 +2405,23 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
             onFinish={handleIssueCredential}
             initialValues={{
               credentialDefinitionId: selectedCredDefForIssue?.id || myCredDefs[0]?.id || "",
-              holderDid: connections[0]?.connection_id || connections[0]?.their_did || "",
+              holderDid: recipientConnections[0]?.connection_id || recipientConnections[0]?.their_did || "",
             }}
             style={{ marginTop: 16 }}
           >
             <Form.Item
               name="credentialDefinitionId"
-              label="Select Credential Schema / Template"
-              rules={[{ required: true, message: "Please select a credential template" }]}
+              label="Document template"
+              rules={[{ required: true, message: "Choose a document template" }]}
             >
               <Select
                 onChange={handleCredDefChange}
-                placeholder={myCredDefs.length === 0 ? "No active credential definitions available" : "Select Credential Template"}
+                placeholder={myCredDefs.length === 0 ? "No templates are ready for issuing" : "Choose a document template"}
                 disabled={myCredDefs.length === 0}
               >
                 {myCredDefs.map((def) => {
                   const displayName =
-                    def.schemaName && def.schemaName !== "Credential Template"
+                    def.schemaName && def.schemaName !== "Document template"
                       ? def.schemaName
                       : (def.tag || def.id);
                   const tagSuffix =
@@ -2199,13 +2442,13 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
 
             <Form.Item
               name="holderDid"
-              label="Recipient Holder Connection"
-              rules={[{ required: true, message: "Please select recipient" }]}
+              label="Issue to"
+              rules={[{ required: true, message: "Choose who receives the document" }]}
             >
-              <Select placeholder="Select connected holder">
-                {connections.map((conn) => (
+              <Select placeholder="Choose a person">
+                {recipientConnections.map((conn) => (
                   <Option key={conn.connection_id || conn.id} value={conn.connection_id || conn.id || conn.their_did}>
-                    {conn.their_label || conn.holderName || "Connected Peer"} {conn.their_did ? `(${conn.their_did.slice(0, 16)}...)` : `[${conn.connection_id?.slice(0, 8)}...]`}
+                    {conn.their_label || conn.holderName || "Connected person"} {conn.their_did ? `(${conn.their_did.slice(0, 16)}...)` : `[${conn.connection_id?.slice(0, 8)}...]`}
                   </Option>
                 ))}
               </Select>
@@ -2213,21 +2456,21 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
 
             <div style={{ marginTop: 16, marginBottom: 8 }}>
               <strong style={{ fontSize: 13, color: "var(--text-primary)" }}>
-                Schema Attributes for '{activeCredDefSchema?.name || selectedCredDefForIssue?.schemaName || "Selected Schema"}':
+                Details for '{activeCredDefSchema?.name || selectedCredDefForIssue?.schemaName || "this template"}':
               </strong>
             </div>
 
             <div style={{ background: "rgba(0,0,0,0.02)", padding: 12, borderRadius: 8, marginBottom: 16 }}>
               {loadingIssueAttributes ? (
                 <div style={{ textAlign: "center", padding: "16px 8px" }}>
-                  <Spin indicator={<SyncOutlined spin style={{ fontSize: 20, color: "#2563eb" }} />} />
-                  <div style={{ marginTop: 8, fontSize: 13, color: "#64748b" }}>
-                    Fetching claim attributes from ledger definition...
+                  <Spin indicator={<SyncOutlined spin style={{ fontSize: 20, color: "var(--primary-color)" }} />} />
+                  <div style={{ marginTop: 8, fontSize: 13, color: "var(--text-muted)" }}>
+                    Loading the template's details...
                   </div>
                 </div>
               ) : currentAttributesForIssue.length === 0 ? (
-                <div style={{ color: "#64748b", fontSize: 13, padding: 8 }}>
-                  No claim attributes found for this template on ledger. Please select a template with registered claims.
+                <div style={{ color: "var(--text-muted)", fontSize: 13, padding: 8 }}>
+                  This template has no details to fill in. Choose another template.
                 </div>
               ) : (
                 currentAttributesForIssue.map((attr) => (
@@ -2256,7 +2499,7 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
                   currentAttributesForIssue.length === 0
                 }
               >
-                Sign & Issue Credential
+                Issue document
               </Button>
             </div>
           </Form>
@@ -2266,15 +2509,15 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
         <Modal
           title={
             <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-              <FileTextOutlined style={{ color: "#2563EB", fontSize: 20 }} />
+              <FileTextOutlined style={{ color: "var(--primary-color)", fontSize: 20 }} />
               <div>
                 <div style={{ fontWeight: 700, fontSize: 16 }}>
-                  {schemaCreationStep === 0 ? "Create New Credential Schema" : "Preview Schema Before Ledger Registration"}
+                  {schemaCreationStep === 0 ? "New document template" : "Check the template"}
                 </div>
-                <div style={{ fontSize: 12, color: "#64748b", fontWeight: 400 }}>
+                <div style={{ fontSize: 12, color: "var(--text-muted)", fontWeight: 400 }}>
                   {schemaCreationStep === 0
-                    ? "Configure schema definition, claim attributes, and version"
-                    : "Verify all schema claims before anchoring to the immutable ledger"}
+                    ? "Name the template and add the details it holds"
+                    : "It cannot be changed after it is created"}
                 </div>
               </div>
             </div>
@@ -2296,31 +2539,31 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
               style={{ marginBottom: 20, marginTop: 8 }}
               items={[
                 {
-                  title: "1. Define Schema",
-                  description: "Attributes & Metadata",
+                  title: "1. Details",
+                  description: "What the document holds",
                 },
                 {
-                  title: "2. Preview & Register",
-                  description: "Verify before anchoring",
+                  title: "2. Check and create",
+                  description: "Review before saving",
                 },
               ]}
             />
 
             <div style={{ display: schemaCreationStep === 0 ? "block" : "none" }}>
               <Form form={schemaForm} layout="vertical" onFinish={handleProceedToPreview} style={{ marginTop: 12 }}>
-                <div style={{ marginBottom: 16, background: "#f8fafc", padding: "10px 14px", borderRadius: 8, border: "1px solid #e2e8f0" }}>
-                  <div style={{ fontSize: 12, fontWeight: 600, color: "#475569", marginBottom: 6 }}>
-                    Quick Schema Presets:
+                <div style={{ marginBottom: 16, background: "var(--surface-hover)", padding: "10px 14px", borderRadius: 8, border: "1px solid var(--border-color)" }}>
+                  <div style={{ fontSize: 12, fontWeight: 600, color: "var(--text-secondary)", marginBottom: 6 }}>
+                    Start from an example:
                   </div>
                   <Space wrap size="small">
                     <Button size="small" onClick={() => applyAttributePreset("student")}>
-                      🎓 Degree / Education
+                      Degree / Education
                     </Button>
                     <Button size="small" onClick={() => applyAttributePreset("employee")}>
-                      💼 Corporate Employee
+                      Corporate Employee
                     </Button>
                     <Button size="small" onClick={() => applyAttributePreset("citizen")}>
-                      🏛️ Citizen ID / KYC
+                      Citizen ID
                     </Button>
                   </Space>
                 </div>
@@ -2328,17 +2571,17 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
                 <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr", gap: 12 }}>
                   <Form.Item
                     name="name"
-                    label="Schema Name"
-                    rules={[{ required: true, message: "Please input schema name" }]}
+                    label="Template name"
+                    rules={[{ required: true, message: "Enter a template name" }]}
                   >
-                    <Input placeholder="e.g. Employee ID, Degree Certificate, Testing_Schema" />
+                    <Input placeholder="e.g. Employee ID, Degree Certificate" />
                   </Form.Item>
 
                   <Form.Item
                     name="version"
                     label="Version"
                     initialValue="1.0"
-                    rules={[{ required: true, message: "Please enter version" }]}
+                    rules={[{ required: true, message: "Enter a version" }]}
                   >
                     <Input placeholder="1.0" />
                   </Form.Item>
@@ -2347,16 +2590,16 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
                 <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr", gap: 12, marginBottom: 8 }}>
                   <Form.Item
                     name="tag"
-                    label="Credential Definition Tag"
+                    label="Issuing setup name"
                     initialValue="default"
-                    rules={[{ required: true, message: "Please enter credential definition tag" }]}
+                    rules={[{ required: true, message: "Enter a name for the issuing setup" }]}
                   >
-                    <Input placeholder="e.g. default, test_subject" />
+                    <Input placeholder="e.g. default" />
                   </Form.Item>
 
                   <Form.Item
                     name="supportRevocation"
-                    label="Revocation Support"
+                    label="Documents can be cancelled"
                     valuePropName="checked"
                     initialValue={false}
                   >
@@ -2366,14 +2609,14 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
 
                 <div style={{ marginBottom: 16 }}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
-                    <label style={{ fontWeight: 600, fontSize: 13, color: "#1e293b" }}>
+                    <label style={{ fontWeight: 600, fontSize: 13, color: "var(--text-primary)" }}>
                       Credential Attributes ({schemaAttributes.length})
                     </label>
-                    <span style={{ fontSize: 12, color: "#64748b" }}>Press Enter or click Add</span>
+                    <span style={{ fontSize: 12, color: "var(--text-muted)" }}>Press Enter or click Add</span>
                   </div>
                   <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
                     <Input
-                      placeholder="Add attribute claim (e.g. employeeId, department, gpa, clearanceLevel)"
+                      placeholder="Add a detail, e.g. employeeId, department, gpa"
                       value={newAttributeInput}
                       onChange={(e) => setNewAttributeInput(e.target.value)}
                       onPressEnter={(e) => {
@@ -2382,7 +2625,7 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
                       }}
                     />
                     <Button type="dashed" onClick={handleAddAttribute} icon={<PlusOutlined />}>
-                      Add Claim
+                      Add detail
                     </Button>
                   </div>
 
@@ -2392,15 +2635,15 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
                       flexWrap: "wrap",
                       gap: 8,
                       padding: 12,
-                      background: "#f1f5f9",
+                      background: "var(--surface-2)",
                       borderRadius: 8,
-                      border: "1px dashed #cbd5e1",
+                      border: "1px dashed var(--border-hover)",
                       minHeight: 52,
                       alignItems: "center",
                     }}
                   >
                     {schemaAttributes.length === 0 ? (
-                      <span style={{ fontSize: 12, color: "#94a3b8" }}>No attributes added yet. Add at least one attribute.</span>
+                      <span style={{ fontSize: 12, color: "var(--text-muted)" }}>No details yet. Add at least one.</span>
                     ) : (
                       schemaAttributes.map((attr) => (
                         <Tag
@@ -2419,8 +2662,8 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
 
                 <div style={{ display: "flex", justifyContent: "flex-end", gap: 10, marginTop: 24 }}>
                   <Button onClick={handleCloseCreateSchemaModal}>Cancel</Button>
-                  <Button type="primary" htmlType="submit" icon={<ArrowRightOutlined />} style={{ background: "#2563EB", borderColor: "#2563EB" }}>
-                    Proceed to Schema Preview
+                  <Button type="primary" htmlType="submit" icon={<ArrowRightOutlined />} style={{ background: "var(--primary-color)", borderColor: "var(--primary-color)" }}>
+                    Next: check and create
                   </Button>
                 </div>
               </Form>
@@ -2432,18 +2675,18 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
                 <div className="schema-section-card">
                   <div className="schema-section-header">
                     <span className="schema-section-title">
-                      <ApartmentOutlined style={{ color: "#2563eb" }} />
+                      <ApartmentOutlined style={{ color: "var(--primary-color)" }} />
                       1. Basic Information
                     </span>
-                    <Tag color="processing" icon={<ClockCircleOutlined />} style={{ borderRadius: 12, fontWeight: 600 }}>
-                      READY TO ANCHOR
+                    <Tag color="processing" icon={<ClockCircleOutlined />} style={{ borderRadius: 8, fontWeight: 600 }}>
+                      READY TO CREATE
                     </Tag>
                   </div>
                   <div className="schema-section-content">
                     <div className="schema-basic-grid">
                       <div className="schema-info-item">
-                        <span className="schema-info-label">Schema Name</span>
-                        <span className="schema-info-value" style={{ fontSize: 15, color: "#1e3a8a" }}>
+                        <span className="schema-info-label">Template name</span>
+                        <span className="schema-info-value" style={{ fontSize: 15, color: "var(--primary-color)" }}>
                           {schemaPreviewData?.name}
                         </span>
                       </div>
@@ -2458,16 +2701,16 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
                       </div>
 
                       <div className="schema-info-item">
-                        <span className="schema-info-label">Cred Def Tag</span>
+                        <span className="schema-info-label">Issuing setup name</span>
                         <span className="schema-info-value">
-                          <Tag color="purple" style={{ borderRadius: 6, fontWeight: 600, fontSize: 12 }}>
+                          <Tag style={{ borderRadius: 6, fontWeight: 600, fontSize: 12 }}>
                             {schemaPreviewData?.tag || "default"}
                           </Tag>
                         </span>
                       </div>
 
                       <div className="schema-info-item">
-                        <span className="schema-info-label">Revocation Support</span>
+                        <span className="schema-info-label">Documents can be cancelled</span>
                         <span className="schema-info-value">
                           <Tag color={schemaPreviewData?.supportRevocation ? "green" : "default"} style={{ borderRadius: 6, fontWeight: 600, fontSize: 12 }}>
                             {schemaPreviewData?.supportRevocation ? "Enabled (Accumulator)" : "Disabled"}
@@ -2476,23 +2719,23 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
                       </div>
 
                       <div className="schema-info-item" style={{ gridColumn: "1 / -1" }}>
-                        <span className="schema-info-label">Issuer Sovereign DID</span>
+                        <span className="schema-info-label">Your organization ID address</span>
                         <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 2 }}>
-                          <code style={{ fontSize: 12, color: "#0369a1", background: "#f0f9ff", padding: "2px 8px", borderRadius: 4 }}>
+                          <code style={{ fontSize: 12, color: "#0369a1", background: "var(--primary-light)", padding: "2px 8px", borderRadius: 4 }}>
                             {currentIssuerDID || "did:sov:JuGgR7FBWxcAPhPG6kgZbU"}
                           </code>
-                          <Tag color="cyan" style={{ fontSize: 11, borderRadius: 10 }}>
-                            Author DID
+                          <Tag style={{ fontSize: 11, borderRadius: 8 }}>
+                            Your organization
                           </Tag>
                         </div>
                       </div>
 
                       <div className="schema-info-item" style={{ gridColumn: "1 / -1" }}>
-                        <span className="schema-info-label">Target Distributed Ledger</span>
+                        <span className="schema-info-label">Network</span>
                         <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 2 }}>
-                          <span style={{ fontSize: 13, color: "#0f172a", fontWeight: 600 }}>
-                            <GlobalOutlined style={{ color: "#0284c7", marginRight: 6 }} />
-                            CDAC-SSI Ledger
+                          <span style={{ fontSize: 13, color: "var(--text-primary)", fontWeight: 600 }}>
+                            <GlobalOutlined style={{ color: "var(--primary-color)", marginRight: 6 }} />
+                            C-DAC SSI network
                           </span>
                         </div>
                       </div>
@@ -2504,7 +2747,7 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
                 <div className="schema-section-card attributes-prominent-card">
                   <div className="schema-section-header attributes-prominent-header">
                     <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                      <FieldStringOutlined style={{ color: "#2563eb", fontSize: 17 }} />
+                      <FieldStringOutlined style={{ color: "var(--primary-color)", fontSize: 17 }} />
                       <span className="schema-section-title attributes-prominent-title">
                         2. Credential Attributes
                       </span>
@@ -2530,8 +2773,8 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
 
                 {/* IMMUTABLE LEDGER NOTICE */}
                 <Alert
-                  message="Immutable Ledger Verification Notice"
-                  description="Once this schema is anchored on the distributed ledger, its attributes and name cannot be modified or deleted. Please ensure all required claim fields are accurate before confirming."
+                  message="Check before you create it"
+                  description="After it is created, the template's name and details cannot be changed or deleted."
                   type="warning"
                   showIcon
                   style={{ borderRadius: 8, marginBottom: 20 }}
@@ -2539,7 +2782,7 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
 
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                   <Button icon={<ArrowLeftOutlined />} onClick={handleBackToEditSchema}>
-                    Back to Edit
+                    Back
                   </Button>
                   <Space>
                     <Button onClick={handleCloseCreateSchemaModal}>Cancel</Button>
@@ -2548,9 +2791,9 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
                       loading={isPublishingSchema}
                       onClick={handleFinalPublishSchema}
                       icon={<SafetyCertificateOutlined />}
-                      style={{ background: "#2563EB", borderColor: "#2563EB", fontWeight: 600, padding: "0 20px" }}
+                      style={{ background: "var(--primary-color)", borderColor: "var(--primary-color)", fontWeight: 600, padding: "0 20px" }}
                     >
-                      Confirm & Register on Ledger
+                      Create template
                     </Button>
                   </Space>
                 </div>
@@ -2563,8 +2806,8 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
         <Modal
           title={
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <KeyOutlined style={{ color: "#8B5CF6" }} />
-              <span>Create Credential Definition</span>
+              <KeyOutlined style={{ color: "var(--primary-color)" }} />
+              <span>Set up issuing</span>
             </div>
           }
           open={isCredDefModalOpen}
@@ -2581,8 +2824,8 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
             initialValues={{ tag: "template-1", supportRevocation: true, revocationRegistrySize: 100 }}
             style={{ marginTop: 16 }}
           >
-            <Form.Item name="schemaId" label="Target Schema" rules={[{ required: true, message: "Please select a schema" }]}>
-              <Select placeholder="Select schema for definition">
+            <Form.Item name="schemaId" label="Template" rules={[{ required: true, message: "Choose a template" }]}>
+              <Select placeholder="Choose a template">
                 {schemas.map((s) => (
                   <Option key={s.id} value={s.id}>
                     {s.name} (v{s.version || "1.0"})
@@ -2591,22 +2834,22 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
               </Select>
             </Form.Item>
 
-            <Form.Item name="tag" label="Definition Tag / Label" rules={[{ required: true }]}>
-              <Input placeholder="e.g. template-1, standard-2024" />
+            <Form.Item name="tag" label="Name" rules={[{ required: true }]}>
+              <Input placeholder="e.g. default, 2026" />
             </Form.Item>
 
-            <Form.Item name="supportRevocation" label="Enable Revocation Support" valuePropName="checked">
+            <Form.Item name="supportRevocation" label="Documents can be cancelled" valuePropName="checked">
               <Switch checkedChildren="Yes" unCheckedChildren="No" />
             </Form.Item>
 
-            <Form.Item name="revocationRegistrySize" label="Revocation Registry Size">
+            <Form.Item name="revocationRegistrySize" label="Maximum documents">
               <InputNumber min={10} max={1000} style={{ width: "100%" }} />
             </Form.Item>
 
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 10, marginTop: 24 }}>
               <Button onClick={() => setIsCredDefModalOpen(false)}>Close</Button>
               <Button type="primary" htmlType="submit">
-                Generate Public Key & Definition
+                Set up issuing
               </Button>
             </div>
           </Form>
@@ -2616,14 +2859,14 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
         <Modal
           title={
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <CloseCircleOutlined style={{ color: "#ef4444" }} />
-              <span>Revoke Verifiable Credential</span>
+              <CloseCircleOutlined style={{ color: "var(--danger-text)" }} />
+              <span>Cancel document</span>
             </div>
           }
           open={isRevokeModalOpen}
           onCancel={() => setIsRevokeModalOpen(false)}
           onOk={handleConfirmRevoke}
-          okText="Confirm Revocation"
+          okText="Cancel document"
           cancelText="Close"
           maskClosable={true}
           keyboard={true}
@@ -2631,16 +2874,16 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
           destroyOnHidden
         >
           <p>
-            Are you sure you want to revoke credential <strong>{selectedRecordToRevoke?.id}</strong>?
-            This will publish a cryptographic revocation accumulator delta to the ledger.
+            Cancel document <strong>{selectedRecordToRevoke?.id}</strong>? It will stop passing verification.
+            This cannot be undone.
           </p>
           <div style={{ marginTop: 12 }}>
-            <label style={{ display: "block", marginBottom: 6, fontWeight: 500 }}>Revocation Reason:</label>
+            <label style={{ display: "block", marginBottom: 6, fontWeight: 500 }}>Reason:</label>
             <Input.TextArea
               rows={3}
               value={revokeReason}
               onChange={(e) => setRevokeReason(e.target.value)}
-              placeholder="e.g. Employee departed, credential expired, security breach"
+              placeholder="e.g. Employee left, document expired"
             />
           </div>
         </Modal>
@@ -2654,6 +2897,7 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
             loadData();
           }}
           connections={connections}
+          onChanged={loadData}
           onCreateInvitation={issuerService.createInvitation}
           onReceiveInvitation={issuerService.receiveInvitation}
           role="issuer"
@@ -2695,43 +2939,63 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
           credential={selectedCredentialForView}
         />
 
-        {/* QR Code Preview Modal */}
+        {/* Credential request: fill in the fields the holder left empty, then approve */}
         <Modal
-          title="Issuer Decentralized Identifier QR"
-          open={isQRModalOpen}
-          onCancel={() => setIsQRModalOpen(false)}
-          maskClosable={true}
-          keyboard={true}
+          title="Fill in and approve"
+          open={Boolean(approvingRequest)}
+          onCancel={() => setApprovingRequest(null)}
+          onOk={() => approveForm.submit()}
+          okText="Approve"
+          confirmLoading={requestBusy}
           destroyOnHidden
-          footer={[
-            <Button key="close" htmlType="button" onClick={() => setIsQRModalOpen(false)}>
-              Close
-            </Button>,
-          ]}
         >
-          <div style={{ textAlign: "center", padding: "20px 0" }}>
-            <div
-              style={{
-                width: 180,
-                height: 180,
-                margin: "0 auto 16px",
-                background: "var(--surface-2)",
-                borderRadius: 14,
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                border: "2px dashed var(--border-color)",
-              }}
-            >
-              <QrcodeOutlined style={{ fontSize: 90, color: "var(--primary-color)" }} />
-            </div>
-            <p style={{ fontWeight: 600, fontFamily: "monospace", fontSize: 13, wordBreak: "break-all" }}>
-              {currentIssuerDID}
-            </p>
-            <p style={{ fontSize: 12, color: "var(--text-secondary)" }}>
-              Scan to establish an encrypted DIDComm v2 peer connection with this Issuer.
-            </p>
-          </div>
+          <p style={{ color: "var(--text-secondary)", marginTop: 0 }}>
+            {approvingRequest?.holderName || "The person"} asked for {approvingRequest?.schemaName || "a document"} and left
+            these fields empty.
+          </p>
+          <Form form={approveForm} layout="vertical" onFinish={submitApproval}>
+            {(approvingRequest?.missing || []).map((attr) => (
+              <Form.Item key={attr} name={attr} label={attr} rules={[{ required: true, message: `Enter ${attr}` }]}>
+                <Input />
+              </Form.Item>
+            ))}
+          </Form>
+        </Modal>
+
+        <Modal
+          title="Reject document request"
+          open={Boolean(rejectingRequest)}
+          onCancel={() => setRejectingRequest(null)}
+          onOk={() => rejectForm.submit()}
+          okText="Reject"
+          okButtonProps={{ danger: true }}
+          confirmLoading={requestBusy}
+          destroyOnHidden
+        >
+          <Form form={rejectForm} layout="vertical" onFinish={submitRejection}>
+            <Form.Item name="reason" label="Reason shown to the person" rules={[{ required: true, message: "Give a reason" }]}>
+              <Input.TextArea rows={3} maxLength={500} showCount />
+            </Form.Item>
+          </Form>
+        </Modal>
+
+        <Modal
+          title="Stop and report a problem"
+          open={Boolean(problemExchange)}
+          onCancel={() => setProblemExchange(null)}
+          onOk={() => problemForm.submit()}
+          okText="Send report"
+          okButtonProps={{ danger: true }}
+          destroyOnHidden
+        >
+          <p style={{ color: "var(--text-secondary)", marginTop: 0 }}>
+            The person is told and this issuing attempt stops. Start again to issue.
+          </p>
+          <Form form={problemForm} layout="vertical" onFinish={submitProblem}>
+            <Form.Item name="description" label="What went wrong" rules={[{ required: true, message: "Describe the problem" }]}>
+              <Input.TextArea rows={3} maxLength={500} showCount />
+            </Form.Item>
+          </Form>
         </Modal>
 
         {/* Batch Issuance & Revocation Management */}
@@ -2749,6 +3013,7 @@ const IssuerDashboard = ({ activeTab = "dashboard" }) => {
           visible={isRevocationModalOpen}
           onClose={() => setIsRevocationModalOpen(false)}
           credDefs={credDefs}
+          issued={activities}
         />
       </div>
     </DashboardLayout>

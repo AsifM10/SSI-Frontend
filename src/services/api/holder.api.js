@@ -23,8 +23,21 @@ export const holderApi = {
     return this.getStoredCredentials();
   },
 
+  // Every credential issued to this holder and where it went (phone or server wallet)
+  async getCredentialLocations() {
+    const res = await apiClient.get(ENDPOINTS.HOLDER.CREDENTIAL_LOCATIONS);
+    return res.data;
+  },
+
   async getCredential(credentialId) {
     const res = await apiClient.get(ENDPOINTS.HOLDER.CREDENTIAL_ITEM(credentialId));
+    return res.data;
+  },
+
+  // Cancellation (revocation) check for one stored document. The backend answers only when the
+  // check ran (503 otherwise), so a failure here never means "valid".
+  async getCredentialStatus(credentialId) {
+    const res = await apiClient.get(ENDPOINTS.HOLDER.VERIFY_STATUS(encodeURIComponent(credentialId)));
     return res.data;
   },
 
@@ -102,27 +115,18 @@ export const holderApi = {
     return this.presentProof(presExId, payload);
   },
 
+  // Errors are thrown, not turned into success: the caller shows them.
   async declineProofRequest(presExId, reason) {
-    try {
-      const res = await apiClient.post(
-        ENDPOINTS.HOLDER.PROOF_REQUEST_DECLINE(presExId),
-        { description: reason || "Proof request declined by holder" }
-      );
-      return res.data;
-    } catch {
-      return { success: true };
-    }
+    const res = await apiClient.post(
+      ENDPOINTS.HOLDER.PROOF_REQUEST_DECLINE(presExId),
+      { description: reason || "Proof request declined by holder" }
+    );
+    return res.data;
   },
 
   async getMatchingCredentials(presExId) {
-    try {
-      const res = await apiClient.get(
-        ENDPOINTS.HOLDER.PROOF_REQUEST_CREDENTIALS(presExId)
-      );
-      return res.data;
-    } catch {
-      return { success: true, data: [] };
-    }
+    const res = await apiClient.get(ENDPOINTS.HOLDER.PROOF_REQUEST_CREDENTIALS(presExId));
+    return res.data;
   },
 
   // 4. Dynamic Credential Intake Form
@@ -138,6 +142,23 @@ export const holderApi = {
 
   async submitCredentialInputs(schemaId, payload) {
     const res = await apiClient.post(ENDPOINTS.HOLDER.SCHEMA_SUBMIT_INPUTS(schemaId), payload);
+    return res.data;
+  },
+
+  // What happened in the wallet: documents received or cancelled, sharing, connections (newest first)
+  async getActivities() {
+    const res = await apiClient.get(ENDPOINTS.HOLDER.ACTIVITIES);
+    return res.data;
+  },
+
+  // The holder's own document requests (asked for from the directory), newest first
+  async getMyCredentialRequests() {
+    const res = await apiClient.get(ENDPOINTS.HOLDER.CREDENTIAL_REQUESTS);
+    return res.data;
+  },
+
+  async cancelMyCredentialRequest(requestId) {
+    const res = await apiClient.delete(ENDPOINTS.HOLDER.CREDENTIAL_REQUEST_ITEM(encodeURIComponent(requestId)));
     return res.data;
   },
 };
