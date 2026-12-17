@@ -106,12 +106,6 @@ export const authService = {
       user: storedUser ? JSON.parse(storedUser) : null,
     };
   },
-
-  isSessionExpired: () => {
-    const loginTime = localStorage.getItem("loginTime");
-    if (!loginTime) return true;
-    return (Date.now() - Number(loginTime)) > 30 * 60 * 1000;
-  },
 };
 
 /**

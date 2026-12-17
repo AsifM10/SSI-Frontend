@@ -25,7 +25,8 @@ import {
   LockOutlined,
   UploadOutlined,
   DeleteOutlined,
-  SyncOutlined,
+  LaptopOutlined,
+  LogoutOutlined,
   CopyOutlined,
   FileDoneOutlined,
   PlusOutlined,
@@ -48,6 +49,7 @@ import DashboardLayout from "../../layouts/DashboardLayout/DashboardLayout";
 import { selectUser, setUser } from "../../store/slices/authSlice";
 import { profileApi } from "../../services/api/index.js";
 import { describeApiError } from "../../utils/apiErrors";
+import { useAuth } from "../../context/AuthContext";
 import "./ProfilePage.css";
 
 const ROLE_META = {
@@ -115,7 +117,8 @@ const OCCUPATION_OPTIONS = [
 const NAV_SECTIONS = [
   { key: "general", label: "General", icon: <UserOutlined /> },
   { key: "security", label: "Password & Security", icon: <LockOutlined /> },
-  { key: "apikeys", label: "Access keys", icon: <KeyOutlined /> },
+  { key: "apikeys", label: "API key", icon: <KeyOutlined /> },
+  { key: "sessions", label: "Sessions", icon: <LaptopOutlined /> },
   { key: "dids", label: "ID addresses", icon: <QrcodeOutlined /> },
 ];
 
@@ -203,6 +206,7 @@ const extractProfileFields = (source, user) => {
 };
 
 export const ProfilePage = () => {
+  const { logout } = useAuth();
   const dispatch = useDispatch();
   const user = useSelector(selectUser);
 
@@ -225,6 +229,12 @@ export const ProfilePage = () => {
 
   const currentRole = (profileData?.role || user?.role || "holder").toLowerCase();
   const roleMeta = useMemo(() => ROLE_META[currentRole] || ROLE_META.holder, [currentRole]);
+  // Only verifiers use an API key (to call the verifier API from their own server)
+  const canUseApiKey = currentRole === "verifier";
+  const navSections = useMemo(
+    () => NAV_SECTIONS.filter((item) => item.key !== "apikeys" || canUseApiKey),
+    [canUseApiKey]
+  );
 
   const primaryDid = useMemo(() => {
     return (
@@ -419,12 +429,13 @@ export const ProfilePage = () => {
       const res = await profileApi.createApiKey(values.name);
       const raw = res?.data?.rawKey || res?.data?.apiKey;
       if (raw) setShownApiKey({ name: res?.data?.name || values.name, key: raw });
-      else message.success("Access key created");
+      else message.success("API key created");
       formApiKey.resetFields();
       fetchApiKeys();
     } catch (err) {
       // Never show a made-up key: the user would copy something that does not work
-      message.error(describeApiError(err, "The access key could not be created"));
+      if (err?.response?.data?.code === "API_KEY_EXISTS") fetchApiKeys();
+      message.error(describeApiError(err, "The API key could not be created"));
     } finally {
       setCreatingKey(false);
     }
@@ -433,23 +444,26 @@ export const ProfilePage = () => {
   const handleRevokeApiKey = async (id) => {
     try {
       await profileApi.revokeApiKey(id);
-      message.success("Access key turned off");
+      message.success("API key deleted. You can create a new one.");
       fetchApiKeys();
     } catch (err) {
       // The key is still active: keep it listed so the user knows to try again
-      message.error(describeApiError(err, "The access key could not be turned off. It is still active."));
+      message.error(describeApiError(err, "The API key could not be deleted. It still works."));
     }
   };
 
-  const handleRotateApiKey = async (id, name) => {
+  // Signs out one sign-in session. This browser's own session goes through the normal logout.
+  const handleEndSession = async (record) => {
+    if (record.current) {
+      logout();
+      return;
+    }
     try {
-      const res = await profileApi.rotateApiKey(id, name);
-      const raw = res?.data?.rawKey || res?.data?.apiKey;
-      if (raw) setShownApiKey({ name: res?.data?.name || name, key: raw, replaced: true });
-      else message.success("Access key replaced");
+      await profileApi.revokeApiKey(record.id);
+      message.success("That session is signed out");
       fetchApiKeys();
     } catch (err) {
-      message.error(describeApiError(err, "The access key could not be replaced. The old key is still active."));
+      message.error(describeApiError(err, "The session could not be signed out. It is still active."));
     }
   };
 
@@ -473,79 +487,60 @@ export const ProfilePage = () => {
     return { percent: score, status: "success", label: "Strong" };
   }, [passwordInput]);
 
-  const apiKeyColumns = [
+  // The list holds both the account's API key and its sign-in sessions; older servers send no kind
+  const isSession = (k) => k.kind === "session" || (!k.kind && String(k.name || "").startsWith("Browser Session"));
+  const isLive = (k) => !k.isRevoked && !k.revokedAt && !k.isExpired;
+  const activeApiKey = apiKeys.find((k) => !isSession(k) && isLive(k)) || null;
+  // This browser's own session is always shown, so it can be logged out from here
+  const sessions = apiKeys
+    .filter((k) => isSession(k) && (k.current || isLive(k)))
+    .sort((a, b) => (b.current ? 1 : 0) - (a.current ? 1 : 0) || new Date(b.lastUsedAt || b.createdAt) - new Date(a.lastUsedAt || a.createdAt));
+  const formatDateTime = (d) => (d ? new Date(d).toLocaleString() : "—");
+
+  // "Browser Session · Chrome on Windows" -> "Chrome on Windows"; older sessions have no device
+  const sessionDevice = (k) => k.device || String(k.name || "").split(" · ")[1] || "Unknown browser";
+
+  const sessionColumns = [
     {
-      title: "Name",
-      dataIndex: "name",
-      key: "name",
-      render: (name) => (
-        <span style={{ fontWeight: 600, color: "var(--text-primary)" }}>
-          {name || "Access key"}
-        </span>
+      title: "Browser",
+      key: "device",
+      render: (_, record) => (
+        <Space>
+          <LaptopOutlined />
+          <span style={{ fontWeight: 600 }}>{sessionDevice(record)}</span>
+          {record.current && <Tag color="blue">This browser</Tag>}
+        </Space>
       ),
     },
     {
-      title: "Access key",
-      dataIndex: "key",
-      key: "key",
-      render: (key, record) => {
-        const displayKey = key || record.token || record.id || "";
-        return (
-          <Space>
-            <code className="settings-inline-code">
-              {displayKey ? `${String(displayKey).slice(0, 16)}...` : "—"}
-            </code>
-            {displayKey && (
-              <Tooltip title="Copy access key">
-                <Button
-                  type="text"
-                  icon={<CopyOutlined />}
-                  size="small"
-                  onClick={() => copyToClipboard(displayKey, "Access key")}
-                />
-              </Tooltip>
-            )}
-          </Space>
-        );
-      },
-    },
-    {
-      title: "Created",
+      title: "Signed in",
       dataIndex: "createdAt",
       key: "createdAt",
-      render: (date) => (date ? new Date(date).toLocaleDateString() : "Active"),
+      render: (d) => formatDateTime(d),
     },
     {
-      title: "Status",
-      dataIndex: "status",
-      key: "status",
-      render: () => <Tag color="green">Active</Tag>,
+      title: "Last active",
+      dataIndex: "lastUsedAt",
+      key: "lastUsedAt",
+      render: (d) => formatDateTime(d),
     },
     {
-      title: "Actions",
+      title: "Action",
       key: "actions",
+      align: "right",
       render: (_, record) => (
-        <Space>
-          <Button
-            size="small"
-            icon={<SyncOutlined />}
-            onClick={() => handleRotateApiKey(record.id, record.name)}
-          >
-            Replace
+        <Popconfirm
+          title={record.current ? "Log out of this browser?" : "Log out this session?"}
+          description={record.current ? "You will go back to the sign-in page." : "That browser will have to sign in again."}
+          onConfirm={() => handleEndSession(record)}
+          okText="Log out"
+          cancelText="Cancel"
+          okButtonProps={{ danger: true }}
+        >
+          <Button size="small" danger icon={<LogoutOutlined />}>
+            Log out
           </Button>
-          <Popconfirm
-            title="Turn off this access key?"
-            description="Any app using it stops working at once."
-            onConfirm={() => handleRevokeApiKey(record.id)}
-            okText="Turn off"
-            cancelText="Cancel"
-            okButtonProps={{ danger: true }}
-          >
-            <Button size="small" danger icon={<DeleteOutlined />}>
-              Revoke
-            </Button>
-          </Popconfirm>
-        </Space>
+        </Popconfirm>
       ),
     },
   ];
@@ -690,7 +685,7 @@ export const ProfilePage = () => {
             </div>
 
             <nav className="rail-nav" aria-label="Profile settings sections">
-              {NAV_SECTIONS.map((item) => {
+              {navSections.map((item) => {
                 const isActive = activeSection === item.key;
                 return (
                   <button
@@ -1024,47 +1019,88 @@ export const ProfilePage = () => {
               </section>
             )}
 
-            {activeSection === "apikeys" && (
+            {activeSection === "apikeys" && canUseApiKey && (
               <section className="settings-section">
                 <div className="settings-section-head">
-                  <h2>Access keys</h2>
-                  <p>Keys that let your other apps connect to this portal.</p>
+                  <h2>API key</h2>
+                  <p>
+                    Lets your own server call this portal&apos;s API as you. You can have one API key; to get a new
+                    one, delete the old key first.
+                  </p>
                 </div>
 
-                <Form
-                  form={formApiKey}
-                  layout="inline"
-                  onFinish={handleCreateApiKey}
-                  className="apikey-create-form"
-                >
-                  <Form.Item
-                    name="name"
-                    rules={[{ required: true, message: "Enter a label for the key" }]}
-                    style={{ flex: 1, minWidth: 240 }}
-                  >
-                    <Input
-                      placeholder="Key label (e.g. Backend Integration)"
-                      prefix={<KeyOutlined className="input-prefix-muted" />}
-                    />
-                  </Form.Item>
-                  <Form.Item>
-                    <Button
-                      type="primary"
-                      htmlType="submit"
-                      icon={<PlusOutlined />}
-                      loading={creatingKey}
+                {activeApiKey ? (
+                  <div className="did-spotlight-row">
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div className="did-spotlight-label">{activeApiKey.name || "API key"}</div>
+                      <code className="did-spotlight-code">
+                        {activeApiKey.keyPrefix ? `${activeApiKey.keyPrefix}…` : "Hidden"}
+                      </code>
+                      <div style={{ color: "var(--text-muted)", fontSize: 12, marginTop: 6 }}>
+                        Created {formatDateTime(activeApiKey.createdAt)} · Last used{" "}
+                        {activeApiKey.lastUsedAt ? formatDateTime(activeApiKey.lastUsedAt) : "never"}
+                        {activeApiKey.expiresAt ? ` · Expires ${formatDateTime(activeApiKey.expiresAt)}` : ""}
+                      </div>
+                    </div>
+                    <Popconfirm
+                      title="Delete this API key?"
+                      description="Any server using it stops working at once."
+                      onConfirm={() => handleRevokeApiKey(activeApiKey.id)}
+                      okText="Delete"
+                      cancelText="Cancel"
+                      okButtonProps={{ danger: true }}
                     >
-                      Create key
-                    </Button>
-                  </Form.Item>
-                </Form>
+                      <Button danger icon={<DeleteOutlined />}>
+                        Delete key
+                      </Button>
+                    </Popconfirm>
+                  </div>
+                ) : (
+                  <Form
+                    form={formApiKey}
+                    layout="inline"
+                    onFinish={handleCreateApiKey}
+                    className="apikey-create-form"
+                  >
+                    <Form.Item
+                      name="name"
+                      rules={[{ required: true, message: "Enter a label for the key" }]}
+                      style={{ flex: 1, minWidth: 240 }}
+                    >
+                      <Input
+                        placeholder="Key label (e.g. Backend Integration)"
+                        maxLength={80}
+                        prefix={<KeyOutlined className="input-prefix-muted" />}
+                      />
+                    </Form.Item>
+                    <Form.Item>
+                      <Button
+                        type="primary"
+                        htmlType="submit"
+                        icon={<PlusOutlined />}
+                        loading={creatingKey}
+                      >
+                        Create API key
+                      </Button>
+                    </Form.Item>
+                  </Form>
+                )}
+              </section>
+            )}
+
+            {activeSection === "sessions" && (
+              <section className="settings-section">
+                <div className="settings-section-head">
+                  <h2>Sessions</h2>
+                  <p>Browsers signed in to your account. Log out any you do not recognise.</p>
+                </div>
 
                 <Table
-                  columns={apiKeyColumns}
-                  dataSource={apiKeys}
-                  rowKey={(k) => k.id || k.key || k.name}
+                  columns={sessionColumns}
+                  dataSource={sessions}
+                  rowKey="id"
                   pagination={false}
-                  locale={{ emptyText: "No access keys yet" }}
+                  locale={{ emptyText: "No other sessions" }}
                 />
               </section>
             )}

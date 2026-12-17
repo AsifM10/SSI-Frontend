@@ -1,0 +1,17 @@
+/* Swagger UI brings its own light theme; keep it readable inside the portal card */
+.verifier-api-docs .swagger-ui {
+  font-family: inherit;
+}
+.verifier-api-docs .swagger-ui .info {
+  margin: 8px 0 16px;
+}
+.verifier-api-docs .swagger-ui .scheme-container {
+  padding: 12px 0;
+  box-shadow: none;
+  background: transparent;
+}
+[data-theme="dark"] .verifier-api-docs {
+  background: #fff;
+  border-radius: 8px;
+  padding: 8px;
+}

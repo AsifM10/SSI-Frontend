@@ -168,6 +168,7 @@ export const ENDPOINTS = {
     PROOF_TEMPLATE_REQUEST: (id) => `/verifier/proof-templates/${id}/request`,
     QR_VERIFICATION_REQUEST: '/verifier/qr/verification-request',
     QR_RECORDS: '/verifier/qr/records',
+    API_DOCS: '/verifier/api-docs',
     QR_RECORD_RESULTS: (inviMsgId) => `/verifier/qr/records/${inviMsgId}`,
     QR_RECORD_ITEM: (inviMsgId) => `/verifier/qr/records/${encodeURIComponent(inviMsgId)}`,
     PLUGINS: '/verifier/plugins',

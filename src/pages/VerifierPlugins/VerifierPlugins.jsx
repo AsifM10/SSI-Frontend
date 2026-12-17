@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import {
   Alert,
   Button,
@@ -13,6 +13,7 @@ import {
   Select,
   Space,
   Table,
+  Tabs,
   Tag,
   Typography,
   message,
@@ -22,6 +23,8 @@ import DashboardLayout from "../../layouts/DashboardLayout/DashboardLayout";
 import { verifierApi } from "../../services/api/index.js";
 import { describeApiError } from "../../utils/apiErrors";
 import { pageTitle } from "../../copy/terms";
+// Swagger UI is large: load it only when the docs tab opens
+const ApiDocs = lazy(() => import("./ApiDocs"));
 
 const DEFAULT_KEY_DAYS = 90;
 const MAX_KEY_DAYS = 365;
@@ -257,6 +260,14 @@ const VerifierPlugins = () => {
 
   return (
     <DashboardLayout title={pageTitle("verifier", "Add-ons")} role="verifier">
+      <Tabs
+        defaultActiveKey="addons"
+        destroyOnHidden
+        items={[
+          {
+            key: "addons",
+            label: "Add-ons",
+            children: (
       <Card
         title="Add-ons"
         extra={
@@ -293,6 +304,21 @@ const VerifierPlugins = () => {
           scroll={{ x: 900 }}
         />
       </Card>
+            ),
+          },
+          {
+            key: "api-docs",
+            label: "API documentation",
+            children: (
+              <Card title="Verifier API documentation">
+                <Suspense fallback={<div style={{ padding: 40, textAlign: "center" }}>Loading…</div>}>
+                  <ApiDocs />
+                </Suspense>
+              </Card>
+            ),
+          },
+        ]}
+      />
 
       <Modal
         title="New add-on"

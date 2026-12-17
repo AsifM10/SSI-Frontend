@@ -136,6 +136,16 @@ export const verifierApi = {
     return res.data;
   },
 
+  // The verifier's OpenAPI spec. Read as text: the client's camelCase aliases would add
+  // duplicate fields to the spec's schemas.
+  async getApiDocs() {
+    const res = await apiClient.get(ENDPOINTS.VERIFIER.API_DOCS, {
+      responseType: "text",
+      transformResponse: [(raw) => raw],
+    });
+    return JSON.parse(res.data);
+  },
+
   // Stops a QR code: nobody new can scan it; results so far are kept
   async deactivateQr(inviMsgId) {
     const res = await apiClient.delete(ENDPOINTS.VERIFIER.QR_RECORD_ITEM(inviMsgId));

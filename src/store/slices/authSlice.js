@@ -3,16 +3,14 @@ import { authApi } from "../../services/api/index.js";
 import {
   saveSession,
   clearSession,
-  isSessionExpired,
 } from "../../utils/sessionManager";
 
-// Restore stored session if valid
+// Restore the stored profile. The server decides whether the session still works: its timeout
+// counts from the last activity, so a fixed timer here signed out active users 30 minutes after
+// sign-in. AuthContext confirms the stored user with the server on load (fetchCurrentUser) and
+// clears it on 401/403.
 const getInitialUser = () => {
   try {
-    if (isSessionExpired()) {
-      clearSession();
-      return null;
-    }
     const stored = localStorage.getItem("user");
     return stored ? JSON.parse(stored) : null;
   } catch {
