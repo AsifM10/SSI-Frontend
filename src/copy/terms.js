@@ -7,27 +7,27 @@
 /** What each role is called on screen. Keys are the role values from the backend. */
 export const ROLE_LABELS = {
   admin: "Administrator",
-  issuer: "Issuing organization",
+  issuer: "Issuer",
   holder: "Individual",
-  verifier: "Verifying organization",
+  verifier: "Verifier",
 };
 
 /** Name of each role's portal, used in page titles. */
 export const PORTAL_NAMES = {
   admin: "Administration",
-  issuer: "Issuing organization",
+  issuer: "Issuer",
   holder: "My Digital ID",
-  verifier: "Verifying organization",
+  verifier: "Verifier",
 };
 
 /**
  * One-word labels for the sign-in tabs and the role picture, where space is tight. The full
- * name (ROLE_LABELS) is shown next to them, e.g. "Sign in  [Issuing organization]".
+ * name (ROLE_LABELS) is shown next to them, e.g. "Sign in  [Issuer]".
  */
 export const ROLE_TABS = {
-  issuer: "Issuing",
+  issuer: "Issuer",
   holder: "Individual",
-  verifier: "Verifying",
+  verifier: "Verifier",
   admin: "Admin",
 };
 
@@ -52,6 +52,6 @@ export const TERMS = {
   wallet: "digital identity wallet",
   connection: "connection",
   connectionRequest: "connection request",
-  issuingOrg: "issuing organization",
-  verifyingOrg: "verifying organization",
+  issuingOrg: "issuer",
+  verifyingOrg: "verifier",
 };

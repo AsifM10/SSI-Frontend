@@ -86,7 +86,7 @@ export const ProofTemplatesModal = ({
   const issuerOptions = schemaEntries.flatMap((s) =>
     (s.credentialDefinitions || []).map((cd) => ({
       value: cd.credDefId,
-      label: `${s.issuerName || "Issuing organization"}${cd.tag ? ` (${cd.tag})` : ""}`,
+      label: `${s.issuerName || "Issuer"}${cd.tag ? ` (${cd.tag})` : ""}`,
     }))
   );
   const schemaNameById = new Map(catalogSchemas.map((s) => [s.schemaId, schemaLabel(s)]));

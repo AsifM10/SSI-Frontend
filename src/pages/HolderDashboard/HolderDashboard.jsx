@@ -527,7 +527,7 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
       width: 210,
       render: (n, r) => {
         const matchingConn = connections.find((c) => c.connection_id === r.connection_id || c.id === r.connection_id);
-        const name = n || r.issuerName || matchingConn?.their_label || matchingConn?.alias || "Issuing organization";
+        const name = n || r.issuerName || matchingConn?.their_label || matchingConn?.alias || "Issuer";
         return <span>{name}</span>;
       },
     },
@@ -760,7 +760,7 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
   const tabTitles = {
     dashboard: pageTitle("holder", "Overview"),
     credentials: pageTitle("holder", "My documents"),
-    offers: pageTitle("holder", "Documents offered to me"),
+    offers: pageTitle("holder", "Document offers"),
     proofs: pageTitle("holder", "Verification requests"),
     connections: pageTitle("holder", "Connections"),
   };
@@ -1236,7 +1236,7 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
           <div className="content-card animate-in-d1">
             <div className="issuance-subtab-toolbar" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
               <div>
-                <h2 className="issuance-subtab-title">Documents offered to me ({offers.length})</h2>
+                <h2 className="issuance-subtab-title">Document offers ({offers.length})</h2>
                 <p className="issuance-subtab-desc">
                   Check each document before you accept it.
                 </p>
@@ -1464,7 +1464,7 @@ const HolderDashboard = ({ activeTab = "dashboard" }) => {
               selectedOfferForReview.issuerName ||
               matchingConn?.their_label ||
               matchingConn?.alias ||
-              "Issuing organization";
+              "Issuer";
 
             const issuerDid =
               selectedOfferForReview.senderDid ||

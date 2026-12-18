@@ -56,7 +56,7 @@ const Sidebar = ({ collapsed, role, onNavClick }) => {
       items: [
         { key: "holder-dashboard", path: "/holder-dashboard", icon: HomeOutlined, label: "Overview" },
         { key: "holder-credentials", path: "/holder-credentials", icon: WalletOutlined, label: "My documents" },
-        { key: "holder-offers", path: "/holder-offers", icon: ApiOutlined, label: "Documents offered to me" },
+        { key: "holder-offers", path: "/holder-offers", icon: ApiOutlined, label: "Document offers" },
         { key: "holder-proof-requests", path: "/holder-proof-requests", icon: EyeOutlined, label: "Verification requests" },
         { key: "holder-connections", path: "/holder-connections", icon: UsergroupAddOutlined, label: "Connections" },
       ],
@@ -110,7 +110,7 @@ const Sidebar = ({ collapsed, role, onNavClick }) => {
     { key: "messages", path: "/messages", icon: MessageOutlined, label: "Messages" },
     // Only individuals look for organizations to get documents from; verifiers only check them
     ...(isHolder
-      ? [{ key: "directory", path: "/directory", icon: CompassOutlined, label: "Issuing organizations" }]
+      ? [{ key: "directory", path: "/directory", icon: CompassOutlined, label: "Issuers" }]
       : []),
     { key: "notifications", path: "/notifications", icon: BellOutlined, label: "Notifications" },
     { key: "profile", path: "/profile", icon: UserOutlined, label: "My profile" },

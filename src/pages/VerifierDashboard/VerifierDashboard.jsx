@@ -453,7 +453,7 @@ const buildCatalogIssuerGroups = (catalogSchemas = [], directoryIssuers = []) =>
       groupsMap.set(key, {
         key,
         issuerId: schema.issuerId || "",
-        issuerName: schema.issuerName || "Issuing organization",
+        issuerName: schema.issuerName || "Issuer",
         issuerDid: schema.issuerDid || schema.cleanIssuerDid || "",
         issuerDomain: schema.issuerDomain || "",
         isNamedIssuer: Boolean(schema.isNamedIssuer),
@@ -680,7 +680,7 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
           siblingMeta?.issuerName ||
           (item.cleanIssuerDid
             ? `Issuer (${item.cleanIssuerDid.slice(0, 8)}...${item.cleanIssuerDid.slice(-4)})`
-            : "Issuing organization");
+            : "Issuer");
         const issuerDomain = item.issuerDomain || siblingMeta?.issuerDomain || "";
         const issuerId = item.issuerId || siblingMeta?.issuerId || "";
         const issuerKey =
@@ -2353,7 +2353,7 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
                       allowClear
                       loading={catalogLoading}
                       placeholder={
-                        catalogLoading ? "Loading organizations..." : "Choose an issuing organization"
+                        catalogLoading ? "Loading issuers..." : "Choose an issuer"
                       }
                       value={selectedCatalogIssuerKey || undefined}
                       onChange={handleCatalogIssuerChange}
@@ -2361,7 +2361,7 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
                       notFoundContent={
                         catalogLoading
                           ? "Loading organizations..."
-                          : catalogError || "No issuing organizations found"
+                          : catalogError || "No issuers found"
                       }
                       style={{ width: "100%" }}
                       options={catalogIssuerGroups.map((grp) => ({
@@ -3128,7 +3128,7 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
                     <div className={`check-result-box ${isVerified ? "pass" : isReceived ? "info" : "warn"}`}>
                       {checkIcon(isVerified)}
                       <div>
-                        <strong>Signed by the issuing organization:</strong>{" "}
+                        <strong>Signed by the issuer:</strong>{" "}
                         {isVerified ? (
                           <>
                             Yes, the signature is genuine
@@ -3180,7 +3180,7 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
                         {hasRevocation ? (
                           isVerified ? (
                             <>
-                              Yes, the issuing organization has not cancelled it
+                              Yes, the issuer has not cancelled it
                               (Registry: <code style={{ fontSize: 11 }}>{ledgerIds.revRegId}</code>).
                             </>
                           ) : isReceived ? (
@@ -3402,7 +3402,7 @@ const VerifierDashboard = ({ activeTab = "dashboard" }) => {
               <div className="workflow-step-badge">4</div>
               <div className="workflow-step-body">
                 <h4>Check it is genuine</h4>
-                <p>The portal confirms the issuing organization signed the document and has not cancelled it.</p>
+                <p>The portal confirms the issuer signed the document and has not cancelled it.</p>
               </div>
             </div>
 

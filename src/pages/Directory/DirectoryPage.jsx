@@ -48,7 +48,7 @@ export const DirectoryPage = () => {
       );
     } catch (err) {
       setIssuers([]);
-      message.error(describeApiError(err, "The list of issuing organizations could not be loaded"));
+      message.error(describeApiError(err, "The list of issuers could not be loaded"));
     } finally {
       setLoading(false);
     }
@@ -103,14 +103,14 @@ export const DirectoryPage = () => {
   });
 
   return (
-    <DashboardLayout title="Issuing organizations">
+    <DashboardLayout title="Issuers">
       <div className="directory-page-container">
         <div className="directory-header">
           <div className="directory-header-meta">
             <div className="directory-header-title-row">
-              <h2>Issuing organizations</h2>
+              <h2>Issuers</h2>
               <Tag color={isVerifier ? "cyan" : "blue"} className="directory-role-badge">
-                {isVerifier ? "Verifying organization" : "My Digital ID"}
+                {isVerifier ? "Verifier" : "My Digital ID"}
               </Tag>
             </div>
             <p className="directory-header-description">
@@ -195,7 +195,7 @@ export const DirectoryPage = () => {
                   />
                   <div className="directory-card-info">
                     <div className="directory-card-title">
-                      {issuer.name || "Issuing organization"}
+                      {issuer.name || "Issuer"}
                     </div>
                     <div className="directory-card-badges">
                       {issuer.isAccredited && (

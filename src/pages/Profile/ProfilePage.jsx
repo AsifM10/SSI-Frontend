@@ -54,13 +54,13 @@ import "./ProfilePage.css";
 
 const ROLE_META = {
   verifier: {
-    label: "Verifying organization",
+    label: "Verifier",
     accent: "#0d9488",
     tagColor: "default",
     orgPlaceholder: "e.g. Global Audit Corp",
   },
   issuer: {
-    label: "Issuing organization",
+    label: "Issuer",
     accent: "var(--primary-color)",
     tagColor: "default",
     orgPlaceholder: "e.g. Apex Institute of Technology",

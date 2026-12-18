@@ -195,7 +195,7 @@ const TrustDiagram = ({ activeRole, onSelectRole, interactive = false }) => {
             fontWeight={activeRole === "issuer" ? "800" : "700"}
             fontFamily="system-ui, sans-serif"
           >
-            Issuing
+            Issuer
           </text>
         </g>
 
@@ -257,7 +257,7 @@ const TrustDiagram = ({ activeRole, onSelectRole, interactive = false }) => {
             fontWeight={activeRole === "verifier" ? "800" : "700"}
             fontFamily="system-ui, sans-serif"
           >
-            Verifying
+            Verifier
           </text>
         </g>
 

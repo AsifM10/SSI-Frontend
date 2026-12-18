@@ -89,7 +89,7 @@ const Topbar = ({ title, role, actions, breadcrumb, onOpenMobileMenu }) => {
   const displayUsername = user?.username ? user.username.split("@")[0] : "Admin";
 
   // Organizations see their own name where the generic portal name was
-  // ("Northfield Registrar • Connections", not "Issuing organization • Connections").
+  // ("Northfield Registrar • Connections", not "Issuer • Connections").
   const orgName = String(user?.organization || "").trim();
   const portal = PORTAL_NAMES[String(effectiveRole).toLowerCase()];
   const showsOrg = orgName && portal && ["issuer", "verifier"].includes(String(effectiveRole).toLowerCase());

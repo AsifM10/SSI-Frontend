@@ -72,7 +72,7 @@ const RequestDocumentModal = ({ open, schema, issuerName, onClose, onSent }) => 
       const offered = Boolean(res?.data?.exchange);
       message.success(
         offered
-          ? `${schemaName} is on its way. Accept it under "Documents offered to me".`
+          ? `${schemaName} is on its way. Accept it under "Document offers".`
           : `Request sent to ${issuerName || "the organization"}. You will be told when they answer.`
       );
       onSent?.(res?.data);

@@ -244,12 +244,23 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
 
     const initialPhone = extractCleanPhone(record, matchedUser, record.raw, cached);
 
+    // The backend returns a registrant's form fields (dob, gender, occupation, institution, ...)
+    // nested in profile_details, not at the top level of the user record. Read both spellings:
+    // the camelCase twins added by the API client are non-enumerable, so records that were copied
+    // with a spread (the admin user list) only carry the snake_case keys.
+    const profileOf = (src) => src?.profileDetails || src?.profile_details || {};
+    const pd = {
+      ...profileOf(matchedUser),
+      ...profileOf(record.raw),
+      ...profileOf(record),
+    };
+
     const merged = {
       ...matchedUser,
       ...record,
       ...(record.raw || {}),
-      first_name: record.first_name || matchedUser?.first_name || matchedUser?.firstName || record.raw?.first_name || cached.first_name || "",
-      last_name: record.last_name || matchedUser?.last_name || matchedUser?.lastName || record.raw?.last_name || cached.last_name || "",
+      first_name: record.first_name || matchedUser?.first_name || matchedUser?.firstName || record.raw?.first_name || pd.first_name || cached.first_name || "",
+      last_name: record.last_name || matchedUser?.last_name || matchedUser?.lastName || record.raw?.last_name || pd.last_name || cached.last_name || "",
       contact_name: record.fullName || record.contact_name || matchedUser?.contact_name || matchedUser?.fullName || cached.fullName || (record.first_name ? `${record.first_name} ${record.last_name || ''}`.trim() : "") || record.username,
       contact_email: record.contact_email || record.email || matchedUser?.email || record.raw?.email || cached.email || "",
       phone: initialPhone,
@@ -258,10 +269,10 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
       organization_type: record.organizationType || record.organization_type || matchedUser?.organizationType || matchedUser?.organization_type || record.raw?.organizationType || cached.organizationType || "Participant Organization",
       issuerDomain: record.issuerDomain || record.CredentialIssuerDomain || matchedUser?.CredentialIssuerDomain || record.raw?.CredentialIssuerDomain || cached.CredentialIssuerDomain || "",
       verifierDomain: record.verifierDomain || matchedUser?.verifierDomain || record.raw?.verifierDomain || "",
-      dob: record.dob || matchedUser?.dob || record.raw?.dob || cached.dob || "",
-      gender: record.gender || matchedUser?.gender || record.raw?.gender || cached.gender || "",
-      occupation: record.occupation || matchedUser?.occupation || record.raw?.occupation || cached.occupation || "",
-      institution: record.institution || matchedUser?.institution || record.institutionOrOrganization || matchedUser?.institutionOrOrganization || record.raw?.institutionOrOrganization || cached.institution || "",
+      dob: record.dob || matchedUser?.dob || record.raw?.dob || pd.dob || cached.dob || "",
+      gender: record.gender || matchedUser?.gender || record.raw?.gender || pd.gender || cached.gender || "",
+      occupation: record.occupation || matchedUser?.occupation || record.raw?.occupation || pd.occupation || cached.occupation || "",
+      institution: record.institution || matchedUser?.institution || record.institutionOrOrganization || matchedUser?.institutionOrOrganization || record.raw?.institutionOrOrganization || pd.institution_or_organization || pd.institutionOrOrganization || pd.institution || cached.institution || "",
       region: record.region || matchedUser?.region || record.raw?.region || (record.regionCity || record.regionState ? `${record.regionCity || ''}, ${record.regionState || ''}`.trim().replace(/^,|,$/g, '') : "") || (cached.regionCity || cached.regionState ? `${cached.regionCity || ''}, ${cached.regionState || ''}`.trim().replace(/^,|,$/g, '') : ""),
       wallet_name: record.wallet_name || record.walletName || `${(record.username || "agent").toLowerCase().replace(/[^a-z0-9_-]/g, "_")}_subwallet`,
       verificationMethod: record.verificationMethod || matchedUser?.verificationMethod || record.raw?.verificationMethod || "email",
@@ -802,14 +813,8 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
   ];
 
   // Columns: Users
+  // The internal user id is not shown: admins identify accounts by name, username and email.
   const userColumns = [
-    {
-      title: "User ID",
-      dataIndex: "id",
-      key: "id",
-      width: 120,
-      render: (t) => <span className="mono-badge">{t}</span>,
-    },
     {
       title: "Identity & Name",
       dataIndex: "username",
@@ -1352,8 +1357,8 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
                   style={{ width: 160 }}
                   options={[
                     { value: "all", label: "All Requested Roles" },
-                    { value: "issuer", label: "Issuing organization" },
-                    { value: "verifier", label: "Verifying organization" },
+                    { value: "issuer", label: "Issuer" },
+                    { value: "verifier", label: "Verifier" },
                     { value: "both", label: "Issues and verifies" },
                   ]}
                 />
@@ -2124,9 +2129,6 @@ const AdminDashboard = ({ activeTab = "dashboard" }) => {
         >
           {selectedUserForView && (
             <Descriptions bordered column={1} size="small" style={{ borderRadius: 8, marginTop: 12 }}>
-              <Descriptions.Item label="User ID">
-                <span className="mono-badge">{selectedUserForView.id}</span>
-              </Descriptions.Item>
               <Descriptions.Item label="Username / Email">
                 <strong>{selectedUserForView.username}</strong>
               </Descriptions.Item>
